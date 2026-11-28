@@ -31,3 +31,15 @@ Debian GCC 14.2.0: Release with -Wall -Wextra -Wpedantic -Werror, and separately
 
 ## Next actions
 Extend native metrics parity (disk/network/per-core/cache/buffers), add baseline differential tests, integrate only via isolated reviewed path. Resolve approved Qt layout branch native rendering independently. Full application rewrite is not complete. Keep baseline and all existing tests/build scripts untouched until replacement passes full parity. Record exact checkpoints and real evidence after each batch; no merge or automatic provider submission.
+
+## Mandatory visual evidence gate — owner directive, 2026-11-28
+
+Every SysPulse application development milestone, GUI review and installer delivery must include **at least four actual screenshots of four different implemented tabs/workspaces**, captured from the exact current compiled application under test, and shared directly in the owner-facing update. Default coverage: System Overview, Performance Observatory, Task Manager, and Startup/Services or System Tools. Rotate additional tabs to cover the changed functionality; show any materially changed screen as well. Four views of one tab, mockups, AI-generated imagery, historical screenshots presented as current, or source-only previews do not satisfy this requirement.
+
+- Capture the full application window at readable resolution, preserving the actual rendered layout, controls, text and states. Do not cosmetically alter screenshots to hide defects. Use isolated fixtures or sanitized machine data; disclose any necessary privacy redactions and whether data is live or fixture-based.
+- Record the exact source commit/build, operating system or test display, and viewport dimensions alongside the screenshot set. Screenshots of the compiled application in Xvfb or a VM are acceptable when accurately labeled; they are not physical desktop acceptance.
+- Inspect all screenshots for alignment, typography, clipping, overflow, contrast, navigation consistency and disabled/confirmation states. Include compact-window and other DPI/viewport evidence when relevant, in addition to the four distinct workspaces. Correct visual defects and recapture affected screens before declaring GUI acceptance.
+- Share the four images directly in the development update, not just a single screenshot or links to unseen evidence. Retain the original screenshot files and a reproducible capture record with the milestone evidence. A screenshot proves appearance only, not execution of privileged operations or complete feature parity.
+- If the exact build cannot be rendered or captured, explicitly report the visual-evidence gate as blocked and do not claim GUI acceptance or substitute fabricated screenshots. Documentation-only changes need not trigger a new application build; the gate applies to application development and delivery milestones.
+
+GUI perfection remains the first development priority until the owner accepts it; retain the approved Precision, Observatory and Forge identity. This requirement applies to both Linux and future native Windows builds and survives future chat handoffs and repository checkpoints.

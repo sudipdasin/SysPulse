@@ -16,3 +16,20 @@ Precision white/crimson style, Observatory performance tabs, Forge startup/servi
 
 ## Gates
 Import source and tests from pinned revision with required license/attribution, excluding raw attachments, secrets, private machine data, backups and CI configs. Use small isolated branches; no GitHub Actions/CircleCI, no paid resources. Run full native Qt build, existing CTest regression suite, offscreen and XFCE VM tests on target compatible distro; verify packaging and in-app update before release. Do not merge incomplete or untested migration into main. No new UI direction. Previous X11 previews are not a substitute. Update intake report and manifest after verified integration.
+
+## Current native GUI direction — subsequent owner instruction
+
+The historical Qt-only migration direction above is superseded by the later owner-approved framework-free native C++ rewrite on `integration/native-functional-parity`. Preserve Alpha39 as the functional oracle, not the new runtime target. The current GUI-first acceptance rules in the native rewrite blueprint and UI specification govern subsequent work.
+
+
+## Mandatory visual evidence gate — owner directive, 2026-11-28
+
+Every SysPulse application development milestone, GUI review and installer delivery must include **at least four actual screenshots of four different implemented tabs/workspaces**, captured from the exact current compiled application under test, and shared directly in the owner-facing update. Default coverage: System Overview, Performance Observatory, Task Manager, and Startup/Services or System Tools. Rotate additional tabs to cover the changed functionality; show any materially changed screen as well. Four views of one tab, mockups, AI-generated imagery, historical screenshots presented as current, or source-only previews do not satisfy this requirement.
+
+- Capture the full application window at readable resolution, preserving the actual rendered layout, controls, text and states. Do not cosmetically alter screenshots to hide defects. Use isolated fixtures or sanitized machine data; disclose any necessary privacy redactions and whether data is live or fixture-based.
+- Record the exact source commit/build, operating system or test display, and viewport dimensions alongside the screenshot set. Screenshots of the compiled application in Xvfb or a VM are acceptable when accurately labeled; they are not physical desktop acceptance.
+- Inspect all screenshots for alignment, typography, clipping, overflow, contrast, navigation consistency and disabled/confirmation states. Include compact-window and other DPI/viewport evidence when relevant, in addition to the four distinct workspaces. Correct visual defects and recapture affected screens before declaring GUI acceptance.
+- Share the four images directly in the development update, not just a single screenshot or links to unseen evidence. Retain the original screenshot files and a reproducible capture record with the milestone evidence. A screenshot proves appearance only, not execution of privileged operations or complete feature parity.
+- If the exact build cannot be rendered or captured, explicitly report the visual-evidence gate as blocked and do not claim GUI acceptance or substitute fabricated screenshots. Documentation-only changes need not trigger a new application build; the gate applies to application development and delivery milestones.
+
+GUI perfection remains the first development priority until the owner accepts it; retain the approved Precision, Observatory and Forge identity. This requirement applies to both Linux and future native Windows builds and survives future chat handoffs and repository checkpoints.
