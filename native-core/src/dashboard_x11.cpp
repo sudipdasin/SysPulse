@@ -174,6 +174,12 @@ void sidebar(Canvas& c,const GuiLayout& l,int height,const UI& ui){
 std::string throughput(double rate){if(!std::isfinite(rate)||rate<0)return "Unavailable";char b[48];if(rate>=1048576.0)std::snprintf(b,sizeof b,"%.1f MiB/s",rate/1048576.0);else std::snprintf(b,sizeof b,"%.1f KiB/s",rate/1024.0);return b;}
 const DeviceRate* displayDevice(const UI& ui,DeviceKind kind){for(const auto& r:ui.deviceRows)if(r.kind==kind){if(kind==DeviceKind::Disk&&(r.name.rfind("loop",0)==0||r.name.rfind("ram",0)==0||r.name.rfind("dm-",0)==0||r.name.rfind("zram",0)==0))continue;if(kind==DeviceKind::Network&&r.name=="lo")continue;return &r;}return nullptr;}
 std::string memoryLabel(const HealthEvidence& health){if(!health.memory||!health.memory->totalKiB||health.memory->availableKiB>health.memory->totalKiB)return "Unavailable";const auto& m=*health.memory;char b[48];std::snprintf(b,sizeof b,"%.1f / %.1f GiB",static_cast<double>(m.totalKiB-m.availableKiB)/1048576.0,static_cast<double>(m.totalKiB)/1048576.0);return b;}
+void historyCharts(Canvas& c,int width,int chartTop,int chartHeight,const History& history){
+    if(chartHeight<48)return;
+    const int half=(width-60)/2;c.panel(24,chartTop,width-48,chartHeight);
+    auto graph=[&](int x,int w,const char* title,bool cpu){c.text(x+8,chartTop+15,fitText(c,std::string(title)+" | "+std::to_string(history.rows().size())+" samples",w-16),c.muted);if(chartHeight<48)return;const auto& rows=history.rows();const int y0=chartTop+28,h=chartHeight-42;for(int line=0;line<=4;++line){c.drawLine(x+44,y0+line*h/4,x+w-12,y0+line*h/4,c.line);if(chartHeight>=120)c.text(x+8,y0+line*h/4+4,std::to_string(100-25*line),c.muted);}int px=0,py=0;bool previous=false;for(std::size_t i=0;i<rows.size();++i){const auto v=cpu?rows[i].cpu:rows[i].memoryUsed;if(!v||!std::isfinite(*v)||*v<0||*v>100){previous=false;continue;}int xx=x+44+static_cast<int>(i)*std::max(1,w-56)/std::max(1,static_cast<int>(rows.size())-1),yy=y0+h-static_cast<int>(*v*h/100.0);if(previous)c.drawLine(px,py,xx,yy,cpu?c.green:c.accent);else c.rect(xx,yy,2,2,cpu?c.green:c.accent);px=xx;py=yy;previous=true;}};
+    graph(24,half,"CPU history (0-100%)",true);graph(36+half,half,"Memory history (0-100%)",false);
+}
 void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,const HealthEvidence& health,const Inspection& inventory,const UI& ui){
     if(ui.palette.active()&&!ui.pending&&!ui.busy()){
         c.origin=0;c.targets.clear();c.disabled.clear();c.focus=-1;c.blocked=true;
@@ -290,7 +296,7 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
         c.panel(24,153,width-48,360);c.text(38,176,"User startup files / reversible local toggle",c.ink,true);
         c.text(38,196,"Package database: "+(ui.packages.complete?std::to_string(ui.packages.installed)+" installed / "+std::to_string(ui.packages.incomplete)+" incomplete":"unavailable"),c.muted);
         for(std::size_t i=0;i<10&&ui.page*10+i<ui.startupList.entries.size();++i){const auto& row=ui.startupList.entries[ui.page*10+i];int y=208+static_cast<int>(i)*22;if(ui.startupSelected&&ui.startupSelected->name==row.name)c.rounded(30,y,width-60,22,c.selected,4);c.text(38,y+15,fitText(c,row.name,248),c.ink);c.text(300,y+15,row.disabled?"Moved aside":"Present",c.muted);c.registerButton(30,y,width-60,22,!c.blocked);}
-        button(c,40,437,100,"Previous");button(c,150,437,100,"Next");c.text(270,456,"Page "+std::to_string(ui.page+1),c.muted);
+        button(c,40,437,100,"Previous",false,ui.page>0);button(c,150,437,100,"Next",false,ui.page<lastPage(ui.startupList.entries.size(),10));c.text(270,456,"Page "+std::to_string(ui.page+1),c.muted);
         c.text(38,486,"Select a file, then Review toggle. System entries unchanged.",c.muted);
     }else if(ui.tasks){
         c.panel(24,153,width-48,390);
@@ -298,7 +304,7 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
         const int processWidth=std::max(110,width-545),stateX=110+processWidth,parentX=stateX+62,cpuX=parentX+78,rssX=cpuX+95;
         c.rounded(30,199,width-60,25,c.soft,4);c.text(38,217,"PID",c.muted);c.text(105,217,"PROCESS",c.muted);c.text(stateX,217,"STATE",c.muted);c.text(parentX,217,"PARENT",c.muted);c.text(cpuX,217,"CPU %*",c.muted);c.text(rssX,217,"RSS MiB",c.muted);
         for(std::size_t i=0;i<10&&ui.page*10+i<ui.taskRows.size();++i){const auto& entry=ui.taskRows[ui.page*10+i];const auto& row=entry.process;int y=226+static_cast<int>(i)*22;if(i%2)c.rect(30,y,width-60,22,c.soft);if(ui.selected&&ui.selected->pid==row.pid&&ui.selected->startTicks==row.startTicks)c.rounded(30,y,width-60,22,c.selected,4);c.text(38,y+15,std::to_string(row.pid),c.ink);c.text(105,y+15,fitText(c,safeName(row.name),processWidth-12),c.ink);c.text(stateX,y+15,std::string(1,row.state),c.ink);c.text(parentX,y+15,std::to_string(row.parent),c.ink);c.text(cpuX,y+15,fitText(c,percent(entry.cpuPercent),90),c.ink);char rss[32];if(entry.rssBytes)std::snprintf(rss,sizeof rss,"%.1f",static_cast<double>(*entry.rssBytes)/1048576.0);else std::snprintf(rss,sizeof rss,"unknown");c.text(rssX,y+15,rss,c.ink);c.registerButton(30,y,width-60,22,!c.blocked);}
-        button(c,40,457,100,"Previous");button(c,150,457,100,"Next");c.text(270,476,"Page "+std::to_string(ui.page+1)+" | "+std::to_string(ui.taskRows.size())+" rows"+(ui.taskModel.partial?" (partial)":""),c.muted);
+        button(c,40,457,100,"Previous",false,ui.page>0);button(c,150,457,100,"Next",false,ui.page<lastPage(ui.taskRows.size(),10));c.text(270,476,"Page "+std::to_string(ui.page+1)+" | "+std::to_string(ui.taskRows.size())+" rows"+(ui.taskModel.partial?" (partial)":""),c.muted);
         c.text(38,508,fitText(c,"*CPU: percent of one logical CPU. Select process, then Review end task.",width-76),c.muted);
         if(height>=700){c.panel(24,555,width-48,height-635);c.text(38,580,"Selected process",c.ink,true);if(ui.selected){c.text(38,604,fitText(c,"PID "+std::to_string(ui.selected->pid)+"  |  "+safeName(ui.selected->name)+"  |  Parent "+std::to_string(ui.selected->parent)+"  |  State "+std::string(1,ui.selected->state),width-76),c.ink);if(height>=730)c.text(38,627,"End task requests graceful termination only after identity review.",c.muted);}else c.text(38,604,"Select a process to inspect its identity and review an action.",c.muted);}
     }else{
@@ -309,12 +315,15 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
     for(int i=0;i<4;++i){const int x=24+i%columns*(cardWidth+gap),y=153+i/columns*88;c.panel(x,y,cardWidth,76);const unsigned long tone=i==0?c.green:i==1?c.accent:i==2?c.blue:c.purple;c.rect(x+12,y+11,3,14,tone);c.text(x+22,y+23,fitText(c,labels[i],cardWidth-30),c.muted);c.text(x+12,y+55,fitText(c,values[i],cardWidth-24,true),tone,true);}
     const int top=metricsBottom(width);
     if(ui.performancePage){
-        c.panel(24,top,width-48,height-top-80);c.text(38,top+26,"Live per-core CPU and device rates",c.ink,true);
+        const int historyHeight=performanceHistoryHeight(width,height);
+        if(historyHeight)historyCharts(c,width,top,historyHeight-8,ui.history);
+        const int detailTop=top+historyHeight;
+        c.panel(24,detailTop,width-48,height-detailTop-80);c.text(38,detailTop+26,"Live per-core CPU and device rates",c.ink,true);
         const int inner=width-76,half=(inner-24)/2,rx=38+half+24,rows=performanceRows(width,height);
-        c.text(38,top+50,"LOGICAL CORES",c.muted);c.text(rx,top+50,"DEVICE / READ + WRITE",c.muted);
-        if(rates){std::size_t n=0;for(const auto& item:rates->cores){if(n>=ui.page*static_cast<std::size_t>(rows)&&n<(ui.page+1)*static_cast<std::size_t>(rows)){const int y=top+64+static_cast<int>(n-ui.page*rows)*27;const int bar=std::max(20,half-125);c.text(38,y+15,fitText(c,item.first,48),c.ink);c.rounded(90,y+5,bar,10,c.soft,5);c.rounded(90,y+5,static_cast<int>(bar*std::clamp(item.second,0.0,100.0)/100.0),10,c.green,5);c.text(94+bar,y+15,percent(item.second),c.ink);}++n;}}else c.text(38,top+79,"Waiting for valid samples",c.muted);
-        for(int i=0;i<rows&&ui.page*static_cast<std::size_t>(rows)+static_cast<std::size_t>(i)<ui.deviceRows.size();++i){const auto& r=ui.deviceRows[ui.page*rows+i];const int y=top+64+i*27;c.text(rx,y+15,fitText(c,r.name,half/2-8),c.ink);c.text(rx+half/2,y+15,fitText(c,throughput(r.readBytesPerSecond+r.writeBytesPerSecond),half/2-4),r.kind==DeviceKind::Disk?c.blue:c.purple);}
-        if(ui.deviceRows.empty())c.text(rx,top+79,fitText(c,"Waiting / unavailable",half),c.muted);
+        c.text(38,detailTop+50,"LOGICAL CORES",c.muted);c.text(rx,detailTop+50,"DEVICE / READ + WRITE",c.muted);
+        if(rates){std::size_t n=0;for(const auto& item:rates->cores){if(n>=ui.page*static_cast<std::size_t>(rows)&&n<(ui.page+1)*static_cast<std::size_t>(rows)){const int y=detailTop+64+static_cast<int>(n-ui.page*rows)*27;const int bar=std::max(20,half-125);c.text(38,y+15,fitText(c,item.first,48),c.ink);c.rounded(90,y+5,bar,10,c.soft,5);c.rounded(90,y+5,static_cast<int>(bar*std::clamp(item.second,0.0,100.0)/100.0),10,c.green,5);c.text(94+bar,y+15,percent(item.second),c.ink);}++n;}}else c.text(38,detailTop+79,"Waiting for valid samples",c.muted);
+        for(int i=0;i<rows&&ui.page*static_cast<std::size_t>(rows)+static_cast<std::size_t>(i)<ui.deviceRows.size();++i){const auto& r=ui.deviceRows[ui.page*rows+i];const int y=detailTop+64+i*27;c.text(rx,y+15,fitText(c,r.name,half/2-8),c.ink);c.text(rx+half/2,y+15,fitText(c,throughput(r.readBytesPerSecond+r.writeBytesPerSecond),half/2-4),r.kind==DeviceKind::Disk?c.blue:c.purple);}
+        if(ui.deviceRows.empty())c.text(rx,detailTop+79,fitText(c,"Waiting / unavailable",half),c.muted);
         button(c,38,height-135,100,"Previous",false,ui.page>0);const auto available=std::max(rates?rates->cores.size():0,ui.deviceRows.size());button(c,150,height-135,100,"Next",false,(ui.page+1)*static_cast<std::size_t>(rows)<available);c.text(262,height-115,"Page "+std::to_string(ui.page+1),c.muted);
         c.text(38,height-88,fitText(c,"Individual devices; loop/RAM hidden. No aggregate across stacked disks.",width-76),c.muted);
     }else{
@@ -322,10 +331,7 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
     const char* names[]={"Memory","Root storage","Swap"};int i=0;
     for(auto f:assessHealth(health)){const int y=top+50+i*30;c.text(40,y,names[i],c.ink);c.text(154,y,severity(f.severity),f.severity==triage::Severity::Ok?c.green:c.accent);c.text(252,y,fitText(c,f.advice,width-290),c.muted);++i;}
     const int chartTop=top+158;const int chartHeight=height-76-chartTop;
-    if(chartHeight>=48){const int half=(width-60)/2;c.panel(24,chartTop,width-48,chartHeight);
-        auto graph=[&](int x,int w,const char* title,bool cpu){c.text(x+8,chartTop+15,fitText(c,std::string(title)+" | "+std::to_string(ui.history.rows().size())+" samples",w-16),c.muted);if(chartHeight<48)return;const auto& rows=ui.history.rows();const int y0=chartTop+28,h=chartHeight-42;for(int line=0;line<=4;++line){c.drawLine(x+44,y0+line*h/4,x+w-12,y0+line*h/4,c.line);if(chartHeight>=120)c.text(x+8,y0+line*h/4+4,std::to_string(100-25*line),c.muted);}int px=0,py=0;bool previous=false;for(std::size_t i=0;i<rows.size();++i){const auto v=cpu?rows[i].cpu:rows[i].memoryUsed;if(!v||!std::isfinite(*v)||*v<0||*v>100){previous=false;continue;}int xx=x+44+static_cast<int>(rows.size()==1?1:i)*std::max(1,w-56)/std::max(1,static_cast<int>(rows.size())-1),yy=y0+h-static_cast<int>(*v*h/100.0);if(previous)c.drawLine(px,py,xx,yy,cpu?c.green:c.accent);else c.rect(xx,yy,2,2,cpu?c.green:c.accent);px=xx;py=yy;previous=true;}};
-        graph(24,half,"CPU history (0-100%)",true);graph(36+half,half,"Memory history (0-100%)",false);
-    }
+    historyCharts(c,width,chartTop,chartHeight,ui.history);
     button(c,width-204,top+4,160,"Backup / restore");
     }
     }
@@ -532,6 +538,7 @@ int main(int argc,char** argv){
         else{ui.deviceBaseline.reset();ui.deviceRows.clear();}
         if(mapped&&ui.tasks&&!ui.pending&&!ui.busy()&&now-lastTask>=std::chrono::seconds(2)) {refreshTasks(false);dirty=true;}
         if(mapped&&now>=next){auto current=captureSample();rates=sampleRates(previous,current);if(rates)ui.history.push(*rates);else ui.history.push({});previous=std::move(current);health.memory=previous.system.memory;next=now+std::chrono::seconds(1);dirty=true;}
+        if(ui.performancePage){const auto available=std::max(rates?rates->cores.size():0,ui.deviceRows.size());const auto last=lastPage(available,static_cast<std::size_t>(performanceRows(GuiLayout(width).content,height)));if(ui.page>last){ui.page=last;dirty=true;}}
         if(mapped&&dirty){if(!buffer||bufferWidth!=width||bufferHeight!=height){if(buffer){c.endFrame();XFreePixmap(d,buffer);}buffer=XCreatePixmap(d,w,width,height,DefaultDepth(d,s));bufferWidth=width;bufferHeight=height;}c.beginFrame(buffer,width,height);render(c,width,height,rates,health,inventory,ui);c.flushFrame();XCopyArea(d,buffer,w,gc,0,0,width,height,0,0);XFlush(d);dirty=false;++draws;}
         if(smoke&&draws>=2&&rates&&rates->cpu){
             XSync(d,False);auto* image=XGetImage(d,w,GuiLayout(width).sidebar+10,2,1,1,AllPlanes,ZPixmap);const bool ok=image&&XGetPixel(image,0,0)==c.accent;if(image)XDestroyImage(image);if(!ok)return 3;

@@ -1,0 +1,9 @@
+# Observatory reliability checkpoint — 2026-11-28
+
+Base: exact recovered native-core tree 05b94fdb0dcfec2feec3d01abdc0acfb789cfc7f from 9a332ede; validation parent c22a13a380209659e02cd0f14153f6d1a1f9456f. Locally tested tree d35067a6c3a80624cad7b91da10499ee656b33ef. Local synthetic-history checkpoint 00aab015791f4f6120b10d316b2d807502a64ba2.
+
+Existing CPU and memory history renderer reused in Observatory when geometry permits at least five detail rows; compact layout retains details. Page clamping after device/core count or geometry changes; Task Manager and Startup Apps Previous/Next disabled at bounds. Single-sample graph starts at correct index. No new dependency or privileged route.
+
+GCC strict Release and separate UBSan builds: 23/23 CTest suites each, 196627 geometry and hit-target checks each (same tests). Dashboard SHA256 de89eeb4981cc57e8d731eed7f5651b77236d8df0f591e6ca8b29d911eefc13c. Ordinary disposable-account Xvfb test captured Overview, Performance, Task Manager, Services, Startup, compact 700x620 and restored 1366x760. Existing search interactions and verified backup/restore, confirmation isolation and resize cancellation tests passed on final Release build. Backup harness first attempt failed because randomly named test home contained uppercase characters entered via unshifted synthetic keyboard input; rerun with lowercase registered home passed. UBSan compilation interrupted by execution limit, resumed successfully. No physical Mint or actual systemd user bus in test container.
+
+Owner acceptance hold remains: signed online update and restricted session-only authorization must pass together on Mint before recommending installation. No installer, merge, release or hosted CI requested. GUI still requires owner acceptance, accessibility and functional parity. Existing Alpha39 preserved.
