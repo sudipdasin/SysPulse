@@ -1,0 +1,7 @@
+# Native workspace palette candidate — 2026-11-28
+
+Parent: 72f06f6fee04861d8f0a1075bd657d14986bb89b. Controller and layout tested locally with strict GCC C++17 Release and UBSan, 1,331,264 assertions each (same test set; not unique end-to-end tests). Expected header blob 1a8beefda010d2f41ff54e062188731e06c63354 and test blob 66f5821129e865b27aa255a179c09e1eca9727fd. Bounds checked for widths 700–2560 and heights 620–1440, ten row hit targets, invalid dimensions and query/state edge cases.
+
+Candidate dashboard wiring: Ctrl+K and visible Find tools button; ASCII search, Up/Down, Enter, Escape, mouse selection. Replaces redundant top-right Desktop/reports shortcut; all ten destinations remain accessible through sidebar/F-keys, including reports and overview. Search overlay consumes pointer and keyboard events before underlying controls, blocked while an operation or review is active, closes on hide/resize. Navigation uses existing safe page router, not direct action execution. No shell execution or new runtime dependency.
+
+Full dashboard compile and GUI regression not run: local Git DNS unavailable; API exact source edits are staged only. No four current-build screenshots, no package, no merge or release. Required: full Release/UBSan CTest, Xvfb actual interaction including review gate and compact sizes, at least four exact-build screenshots, owner visual acceptance. Existing Alpha39 and integration heads preserved. No CI requested.

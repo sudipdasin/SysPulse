@@ -20,6 +20,7 @@
 #include "syspulse/native/device_rates.hpp"
 #include <X11/Xlib.h>
 #include "syspulse/native/gui_layout.hpp"
+#include "syspulse/native/gui_palette.hpp"
 #include "syspulse/native/gui_cairo.hpp"
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -116,6 +117,7 @@ std::string percent(const std::optional<double>& v){if(!v)return "Unavailable";c
 std::string capacity(const std::optional<triage::Counters>& v){if(!v||!triage::valid(v))return "Unavailable";char b[64];std::snprintf(b,sizeof b,"%.1f GiB free",static_cast<double>(v->available)/1073741824.0);return b;}
 const char* severity(triage::Severity s){switch(s){case triage::Severity::Unknown:return "UNKNOWN";case triage::Severity::Ok:return "OK";case triage::Severity::Info:return "INFO";case triage::Severity::Warning:return "REVIEW";case triage::Severity::Critical:return "CRITICAL";}return "UNKNOWN";}
 struct UI {
+    GuiPalette palette;
     LearningAction cacheAction=LearningAction::Thumbnails; LearningContext cacheContext=LearningContext::Unknown;
     bool hubPage=false; DesktopLauncher desktop; std::string report; std::array<bool,12> available{};
     bool backupPage=false; int backupField=0; std::string backupSource,backupDestination,backupDigest; BackupReview backup; std::optional<CopyPlan> backupPlan; std::future<CopyOutcome> copying; History history{120};
@@ -173,11 +175,34 @@ std::string throughput(double rate){if(!std::isfinite(rate)||rate<0)return "Unav
 const DeviceRate* displayDevice(const UI& ui,DeviceKind kind){for(const auto& r:ui.deviceRows)if(r.kind==kind){if(kind==DeviceKind::Disk&&(r.name.rfind("loop",0)==0||r.name.rfind("ram",0)==0||r.name.rfind("dm-",0)==0||r.name.rfind("zram",0)==0))continue;if(kind==DeviceKind::Network&&r.name=="lo")continue;return &r;}return nullptr;}
 std::string memoryLabel(const HealthEvidence& health){if(!health.memory||!health.memory->totalKiB||health.memory->availableKiB>health.memory->totalKiB)return "Unavailable";const auto& m=*health.memory;char b[48];std::snprintf(b,sizeof b,"%.1f / %.1f GiB",static_cast<double>(m.totalKiB-m.availableKiB)/1048576.0,static_cast<double>(m.totalKiB)/1048576.0);return b;}
 void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,const HealthEvidence& health,const Inspection& inventory,const UI& ui){
+    if(ui.palette.active()&&!ui.pending&&!ui.busy()){
+        c.origin=0;c.targets.clear();c.disabled.clear();c.focus=-1;c.blocked=true;
+        c.rect(0,0,width,height,c.background);c.rect(0,0,width,4,c.accent);
+        const PaletteLayout l(width,height);const auto& p=l.panel;const auto& f=l.field;
+        if(p.w>0){
+            c.panel(p.x,p.y,p.w,p.h);c.title(p.x+20,p.y+34,"Find a workspace");
+            c.text(p.x+p.w-64,p.y+32,"Esc",c.muted);
+            c.rounded(f.x,f.y,f.w,f.h,c.line,6);c.rounded(f.x+1,f.y+1,f.w-2,f.h-2,c.soft,5);
+            const auto& query=ui.palette.query();std::string shown=query;
+            while(!shown.empty()&&c.textWidth(shown+"|")>f.w-28)shown.erase(0,1);
+            c.text(f.x+12,f.y+25,query.empty()?"Search CPU, services, backup...":shown+"|",query.empty()?c.muted:c.ink);
+            const auto& hits=ui.palette.hits();
+            if(hits.empty())c.text(p.x+24,l.rowTop+25,"No matching workspace. Try another term.",c.muted);
+            for(std::size_t i=0;i<hits.size();++i){const auto r=l.row(i);const auto page=hits[i].page;const bool selected=i==ui.palette.selected();
+                if(selected)c.rounded(r.x,r.y,r.w,r.h,c.selected,6);
+                navIcon(c,page,r.x+12,r.y+8,selected?c.accent:c.muted);
+                c.text(r.x+44,r.y+22,guiPages[static_cast<std::size_t>(page)].label,selected?c.accent:c.ink);
+                c.text(r.x+r.w-48,r.y+22,"F"+std::to_string(static_cast<std::size_t>(page)+1),c.muted);
+            }
+            c.text(p.x+20,p.y+p.h-20,"Up / Down  |  Enter to open  |  Esc to cancel",c.muted);
+        }
+        c.frameReady=true;XFlush(c.d);return;
+    }
     const GuiLayout layout(width);c.origin=0;const auto oldTargets=c.targets;c.targets.clear();c.disabled.clear();c.blocked=ui.pending||ui.busy();
     c.rect(0,0,width,height,c.background);c.rect(0,0,width,4,c.accent);sidebar(c,layout,height,ui);c.origin=layout.sidebar;width=layout.content;
     c.title(24,37,ui.scanPage?"Home storage analysis":guiPages[static_cast<std::size_t>(pageOf(ui))].label);
     c.text(24,58,fitText(c,ui.pending?"Review the exact action before confirming.":"SysPulse / Native system administration",width-48),c.muted);
-    if(!ui.scanPage)button(c,width-220,18,196,ui.hubPage?"Back to overview":"Desktop / reports",false,!ui.pending&&!ui.busy());
+    if(!ui.scanPage)button(c,width-220,18,196,"Find tools   Ctrl+K",false,!ui.pending&&!ui.busy());
     c.panel(24,76,width-48,69);c.rect(25,86,3,43,c.accent);
     c.text(40,99,ui.scanPage?"Scoped storage evidence":ui.performancePage?"Live resource observatory":ui.tasks?"Process controls":ui.startupPage?"Startup controls":ui.maintenancePage?"Maintenance workspace":ui.backupPage?"Recovery tools":ui.hubPage?"Local desktop and reports":"System care and maintenance",c.ink,true);const int bw=(width-80-30)/4;
     if(ui.scanPage)c.text(40,128,"Read-only home inventory. Use Back to storage to return.",c.muted);else {
@@ -346,6 +371,7 @@ int main(int argc,char** argv){
     if(!required)ui.packagePreview=0;
     if(required&&(ui.packagePreview!=required||std::chrono::steady_clock::now()>ui.packageExpires)){ui.packagePreview=0;ui.message="Run the matching successful package simulation first.";return;}if(op!=Operation::TrimRoot)ui.trimPreview=false;if(op==Operation::TrimRoot&&(!ui.trimPreview||std::chrono::steady_clock::now()>ui.trimExpires)){ui.message="Run a successful root TRIM preview first.";return;}if((op==Operation::EnableCompression||op==Operation::DisableCompression)&&!compressionChangeAllowed(compressionEvidence(),op==Operation::EnableCompression)){ui.message="Current swap/compression evidence is ineligible or unavailable.";return;}if(op==Operation::Clean&&(!ui.cleanPreview||std::chrono::steady_clock::now()>ui.previewExpires)){ui.message="Run Preview autoclean successfully before cleaning.";return;}if(unit.size()>40){ui.message="Service name too long for exact confirmation; refused.";return;}if(!cmd){ui.message="Action refused by scope or protected-service policy.";return;}if(getuid()==0||getuid()!=geteuid()){ui.message="Use an ordinary desktop account. Review refused.";return;}ui.operation=op;ui.planned=std::move(cmd);ui.expires=std::chrono::steady_clock::now()+std::chrono::seconds(30);ui.pending=4;ui.message=op==Operation::CheckPackages?"Check package dependencies with administrator authorization?":op==Operation::ConfigurePackages?"Configure pending packages? May restart services; save work.":op==Operation::PreviewUpgrade?"Simulate package upgrades only? No installation.":op==Operation::ApplyUpgrade?"Upgrade installed packages (no removals)? Rechecks plan; save work.":op==Operation::PreviewRepair?"Simulate dependency repair with no removals?":op==Operation::ApplyRepair?"Repair dependencies (may install; no removals)? Rechecks plan; save work.":op==Operation::PreviewTrim?"Authorize root filesystem TRIM dry-run?":op==Operation::TrimRoot?"Discard unused blocks on root filesystem only?":op==Operation::EnableCompression?"Enable runtime zswap? Uses RAM and CPU for compression.":op==Operation::DisableCompression?"Disable new runtime zswap compression?":op==Operation::PreviewClean?"Authorize an APT cleanup simulation only (no changes)?":op==Operation::Refresh?"Refresh APT package lists with administrator authorization?":op==Operation::Clean?"Delete obsolete downloaded APT archives? This cannot be undone." :op==Operation::WifiEnable?"Enable Wi-Fi radio?":op==Operation::WifiDisable?"Disable Wi-Fi? This may disconnect your network.":op==Operation::PowerBalanced?"Set the balanced power profile?":op==Operation::PowerSaver?"Set the power-saver profile?":op==Operation::PowerPerformance?"Set performance profile? Battery use and heat may increase.":op==Operation::FirewallStatus?"Authorize read-only firewall status inspection?":(op==Operation::StartSystemService?"Start system service ":op==Operation::StopSystemService?"Stop system service (may interrupt apps) ":op==Operation::RestartSystemService?"Restart system service (may interrupt apps) ":op==Operation::RestartUserService?"Restart user service (may interrupt apps) ":op==Operation::StartService?"Start user service ":"Stop user service (may interrupt apps) ")+unit+"?";};
     auto navigate=[&](GuiPage page){
+        ui.palette.close();
         ui.cancel();ui.hubPage=ui.backupPage=ui.scanPage=ui.performancePage=ui.tasks=ui.startupPage=ui.maintenancePage=ui.toolsPage=ui.advancedPage=ui.storagePage=false;
         ui.offlineTarget.reset();ui.offlineChecked.reset();ui.offlineSelected.reset();ui.packagePreview=0;ui.cleanPreview=ui.trimPreview=false;ui.serviceListFresh=false;ui.selectedService.reset();ui.selected.reset();ui.startupSelected.reset();ui.page=ui.outputPage=0;ui.taskSearch=false;ui.output.clear();c.focus=-1;
         switch(page){
@@ -387,9 +413,10 @@ int main(int argc,char** argv){
             else ui.message="Filesystem operation not confirmed; inspect UDisks before retrying.";
             ui.offlineTarget.reset();
         }else if(ui.operation==Operation::ListServices||ui.operation==Operation::ListSystemServices){ui.services=result->code==0&&!result->truncated?parseServices(result->output):std::vector<Service>{};ui.serviceListFresh=result->code==0&&!result->truncated&&!ui.services.empty();ui.serviceExpires=std::chrono::steady_clock::now()+std::chrono::seconds(60);ui.page=0;ui.selectedService.reset();}else if(ui.operation==Operation::StartService||ui.operation==Operation::StopService||ui.operation==Operation::RestartUserService||ui.operation==Operation::StartSystemService||ui.operation==Operation::StopSystemService||ui.operation==Operation::RestartSystemService){ui.serviceListFresh=false;ui.services.clear();ui.selectedService.reset();}dirty=true;}
-        while(XPending(d)){XEvent ev;XNextEvent(d,&ev);switch(ev.type){case Expose:dirty=true;break;case ConfigureNotify:width=ev.xconfigure.width;height=ev.xconfigure.height;c.focus=-1;c.frameReady=false;c.targets.clear();c.disabled.clear();if(ui.pending){ui.cancel();ui.message="Review cancelled after resize. Review the action again.";}dirty=true;break;case UnmapNotify:mapped=false;c.frameReady=false;c.focus=-1;ui.deviceBaseline.reset();ui.deviceRows.clear();if(!ui.copying.valid())ui.cancel();ui.serviceListFresh=false;ui.selectedService.reset();ui.offlineTarget.reset();ui.offlineChecked.reset();ui.offlineRevalidate=false;ui.packagePreview=0;ui.trimPreview=false;ui.cleanPreview=false;if(!ui.copying.valid())ui.message="Review cancelled when hidden.";break;case MapNotify:mapped=true;previous=captureSample();rates.reset();ui.history.push({});next=Sample::Clock::now()+std::chrono::seconds(1);dirty=true;break;case ClientMessage:if(static_cast<Atom>(ev.xclient.data.l[0])==close&&!ui.busy())running=false;break;case ButtonPress:{
+        while(XPending(d)){XEvent ev;XNextEvent(d,&ev);switch(ev.type){case Expose:dirty=true;break;case ConfigureNotify:ui.palette.close();width=ev.xconfigure.width;height=ev.xconfigure.height;c.focus=-1;c.frameReady=false;c.targets.clear();c.disabled.clear();if(ui.pending){ui.cancel();ui.message="Review cancelled after resize. Review the action again.";}dirty=true;break;case UnmapNotify:ui.palette.close();mapped=false;c.frameReady=false;c.focus=-1;ui.deviceBaseline.reset();ui.deviceRows.clear();if(!ui.copying.valid())ui.cancel();ui.serviceListFresh=false;ui.selectedService.reset();ui.offlineTarget.reset();ui.offlineChecked.reset();ui.offlineRevalidate=false;ui.packagePreview=0;ui.trimPreview=false;ui.cleanPreview=false;if(!ui.copying.valid())ui.message="Review cancelled when hidden.";break;case MapNotify:mapped=true;previous=captureSample();rates.reset();ui.history.push({});next=Sample::Clock::now()+std::chrono::seconds(1);dirty=true;break;case ClientMessage:if(static_cast<Atom>(ev.xclient.data.l[0])==close&&!ui.busy())running=false;break;case ButtonPress:{
             const GuiLayout layout(width);const int realX=ev.xbutton.x,y=ev.xbutton.y,x=realX-layout.sidebar,width=layout.content,bw=(width-80-30)/4;
             if(ev.xbutton.button!=Button1||ui.busy()||!c.frameReady)break;
+            if(ui.palette.active()){if(!ui.pending){if(auto index=PaletteLayout(layout.sidebar+width,height).hit(realX,y,ui.palette.hits().size())){if(auto page=ui.palette.choose(*index))navigate(*page);}}else ui.palette.close();c.frameReady=false;dirty=true;break;}
             c.focus=-1;
             if(ui.pending&&(y<height-39||y>=height-9)){dirty=true;break;}
             if(std::any_of(c.disabled.begin(),c.disabled.end(),[&](const auto& r){return r.contains(realX,y);})){ui.message=ui.pending?ui.message:"Control unavailable until its prerequisite is satisfied.";dirty=true;break;}
@@ -413,8 +440,7 @@ int main(int argc,char** argv){
                 dirty=true;break;
             }
             if(ui.pending)break;
-            if(y>=18&&y<48&&x>=width-220&&x<width-24){ui.cancel();ui.hubPage=!ui.hubPage;ui.performancePage=ui.backupPage=ui.tasks=ui.startupPage=ui.maintenancePage=ui.toolsPage=ui.advancedPage=ui.storagePage=false;ui.packagePreview=0;ui.cleanPreview=ui.trimPreview=false;ui.offlineChecked.reset();ui.offlineTarget.reset();ui.serviceListFresh=false;ui.outputPage=0;
-                if(ui.hubPage){for(std::size_t i=0;i<ui.available.size();++i)ui.available[i]=desktopAvailable(i);ui.report=healthReport(collectHealth(),collectPressure(),inspect(256));ui.message="Desktop tools and local report. Nothing runs automatically.";}else ui.message="Overview.";dirty=true;break;}
+            if(y>=18&&y<48&&x>=width-220&&x<width-24){ui.palette.open(!ui.pending&&!ui.busy()&&layout.sidebar+width>=700&&height>=620);c.focus=-1;dirty=true;break;}
             if(y>=108&&y<138){int which=-1;for(int i=0;i<4;++i)if(x>=40+i*(bw+10)&&x<40+i*(bw+10)+bw)which=i;if(which<0)break;if(pageOf(ui)==GuiPage::Overview){
                     if(which==0){navigate(GuiPage::Reports);ui.message="System health evidence refreshed. Review the local report.";}
                     else if(which==1){ui.cancel();ui.cacheAction=LearningAction::Thumbnails;ui.cacheContext=contextFor(health);ui.summary=ui.cache.scan();ui.pending=ui.summary.files?1:0;ui.message=std::to_string(ui.summary.files)+" files / "+std::to_string(ui.summary.bytes)+" bytes. "+ui.summary.status+learnedAdvice(ui.cacheContext,ui.cacheAction);}
@@ -481,7 +507,18 @@ int main(int argc,char** argv){
             if(ui.tasks&&x>=30&&x<width-30){if(y>=164&&y<194){ui.cancel();ui.selected.reset();ui.page=0;if(x>=38&&x<160){ui.taskSort=static_cast<TaskSort>((static_cast<unsigned>(ui.taskSort)+1)%4);ui.taskRows=filterTasks(ui.taskModel,ui.taskQuery,ui.taskSort);}else if(x>=170&&x<270){ui.taskSearch=!ui.taskSearch;ui.taskQuery.clear();ui.taskRows=filterTasks(ui.taskModel,ui.taskQuery,ui.taskSort);ui.message=ui.taskSearch?"Type a process name or PID; Enter finishes search.":"Search cleared.";}dirty=true;break;}if(y>=226&&y<446){auto i=ui.page*10+static_cast<std::size_t>((y-226)/22);if(i<ui.taskRows.size()){ui.cancel();ui.selected=ui.taskRows[i].process;ui.message="Selected PID "+std::to_string(ui.selected->pid)+". Review end task to continue.";}}
             else if(y>=457&&y<487){ui.cancel();ui.selected.reset();if(x>=40&&x<140&&ui.page) --ui.page;else if(x>=150&&x<250&&(ui.page+1)*10<ui.taskRows.size())++ui.page;ui.message="Select a process to review.";}
                 dirty=true;}break;}
-            case KeyPress:{auto key=XLookupKeysym(&ev.xkey,0);if(ui.busy())break;
+            case KeyPress:{auto key=XLookupKeysym(&ev.xkey,0);if(ui.busy()){ui.palette.close();break;}
+            const bool shortcut=(ev.xkey.state&ControlMask)&&!(ev.xkey.state&Mod1Mask)&&key==XK_k;
+            if(ui.palette.active()){
+                if(ui.pending||shortcut||key==XK_Escape)ui.palette.close();
+                else if(key==XK_Up)ui.palette.move(-1);
+                else if(key==XK_Down)ui.palette.move(1);
+                else if(key==XK_Return||key==XK_KP_Enter){if(auto page=ui.palette.accept())navigate(*page);}
+                else if(key==XK_BackSpace)ui.palette.backspace();
+                else if(!(ev.xkey.state&(ControlMask|Mod1Mask))){char typed[16];KeySym actual;const int n=XLookupString(&ev.xkey,typed,sizeof typed,&actual,nullptr);if(n>0)ui.palette.append(std::string_view(typed,static_cast<std::size_t>(n)));}
+                c.frameReady=false;dirty=true;break;
+            }
+            if(shortcut){if(ui.palette.open(!ui.pending&&width>=700&&height>=620)){c.focus=-1;c.frameReady=false;dirty=true;}break;}
             if(!ui.pending&&!ui.taskSearch&&key>=XK_F1&&key<=XK_F10){c.frameReady=false;navigate(guiPages[static_cast<std::size_t>(key-XK_F1)].page);dirty=true;break;}
             if(c.frameReady&&(ui.pending||(!ui.backupPage&&!ui.taskSearch))&&(key==XK_Tab||key==XK_ISO_Left_Tab)){if(!c.targets.empty()){const int n=static_cast<int>(c.targets.size());c.focus=(ev.xkey.state&ShiftMask)?(c.focus<0?n-1:(c.focus+n-1)%n):(c.focus+1)%n;}dirty=true;break;}
             if(c.frameReady&&(ui.pending||(!ui.backupPage&&!ui.taskSearch))&&(key==XK_Return||key==XK_space)&&c.focus>=0&&static_cast<std::size_t>(c.focus)<c.targets.size()){const auto r=c.targets[static_cast<std::size_t>(c.focus)];XEvent click{};click.xbutton.type=ButtonPress;click.xbutton.display=d;click.xbutton.window=w;click.xbutton.button=Button1;click.xbutton.x=r.x+r.w/2;click.xbutton.y=r.y+r.h/2;XPutBackEvent(d,&click);break;}
