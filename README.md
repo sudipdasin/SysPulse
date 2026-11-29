@@ -15,6 +15,8 @@ Owner-supplied laptop transcript at exact commit b6a7cb1e9ec77271fb8c103574eca64
 
 ## Build and distribution
 
+**Developer workspace:** [Current native recovery, branch transfer and full local test gate](docs/WORKSPACE_TOOLING_REPAIR_20261129.md). Run as an ordinary user with a clean checkout and a new external build directory; native mode is explicit.
+
 **Hosted build setup:** [AppVeyor configuration, first successful build, artifact retrieval and API bridge](docs/ALPHA39_APPVEYOR_BUILD_SETUP.md). Manual build branch `build/appveyor-alpha39`; use the dashboard [SysPulse](https://ci.appveyor.com/project/sudipdasin/syspulse), free public open-source plan, one job, 60-minute timeout, full Git clone, no tags/PR/push triggers, no deployment. Configuration: [`appveyor.yml`](appveyor.yml), [`tools/ci/appveyor-alpha39.sh`](tools/ci/appveyor-alpha39.sh). The local API bridge passed owner-device status and artifact listing; the cloud monitor is configured but live scheduled acceptance remains pending. Do not paste tokens into chat or commit them.
 
 - [Canonical releases](https://github.com/sudipdasin/SysPulse/releases): do not assume a published Alpha.39 installer exists.

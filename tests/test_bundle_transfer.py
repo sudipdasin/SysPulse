@@ -79,4 +79,31 @@ class Tests(unittest.TestCase):
         self.git(self.src,'branch','other'); self.git(self.src,'bundle','create',str(self.bundle),REF,'other')
         self.assertNotEqual(self.restore().returncode,0); self.assertFalse(self.dest.exists())
 
+
+    def test_native_round_trip(self):
+        self.git(self.src, 'branch', 'integration/native-functional-parity')
+        r = self.run_tool('export', self.bundle, self.pin, '--native', '--local-repo', self.src)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.git(self.src, 'bundle', 'list-heads', str(self.bundle)), self.pin + ' refs/heads/integration/native-functional-parity')
+        r = self.run_tool('import', self.bundle, self.dest, self.pin, '--native')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.git(self.dest, 'branch', '--show-current'), 'integration/native-functional-parity')
+        self.assertEqual(self.git(self.dest, 'rev-parse', 'HEAD^'), self.first)
+
+    def test_native_does_not_import_legacy_bundle(self):
+        self.make()
+        self.assertNotEqual(self.run_tool('import', self.bundle, self.dest, self.pin, '--native').returncode, 0)
+        self.assertFalse(self.dest.exists())
+
+    def test_native_missing_branch_refused(self):
+        self.assertNotEqual(self.run_tool('export', self.bundle, self.pin, '--native', '--local-repo', self.src).returncode, 0)
+        self.assertFalse(self.bundle.exists())
+
+    def test_legacy_does_not_import_native_bundle(self):
+        self.git(self.src, 'branch', 'integration/native-functional-parity')
+        r = self.run_tool('export', self.bundle, self.pin, '--native', '--local-repo', self.src)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotEqual(self.restore().returncode, 0)
+        self.assertFalse(self.dest.exists())
+
 if __name__ == '__main__': unittest.main(verbosity=2)
