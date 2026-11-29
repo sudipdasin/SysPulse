@@ -1,5 +1,7 @@
 # Mandatory XFCE distribution and update policy
 
+> **Current precedence (2026-11-29):** The later owner-approved framework-free C++ rewrite is the active development target. Qt-specific descriptions below document Alpha39 and earlier legacy implementation. All full-package, authenticated update, parity, installer and owner acceptance gates remain mandatory for the native replacement. The [owner acceptance hold](UPDATE_AND_AUTH_ACCEPTANCE_HOLD.md) supersedes routine intermediate installer delivery. See [workspace reconciliation](WORKSPACE_RECONCILIATION_20261129.md).
+
 Owner requirement: always deliver a real .deb for the established SysPulse Qt application on Linux Mint 22.3 XFCE amd64, capable of updating the entire installed application from the canonical repository (https://github.com/sudipdasin/SysPulse). Applies to every distributable preview, beta, release candidate and stable release. Source-only development checkpoints are not releases. No substitute X11 prototype, empty package, unsigned bootstrap or shell installer presented as the required deliverable.
 
 ## Distribution

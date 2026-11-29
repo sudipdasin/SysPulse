@@ -1,5 +1,7 @@
 # Canonical development handoff — 2026-11-26
 
+> **Current precedence (2026-11-29):** The later owner-directed framework-free native C++ rewrite on `integration/native-functional-parity` supersedes Qt as the runtime target. Alpha39 remains the protected functional oracle. Use the [workspace reconciliation record](WORKSPACE_RECONCILIATION_20261129.md), [native blueprint](NATIVE_CPP_REWRITE_20261128.md), [continuity policy](CONTINUITY.md) and [acceptance hold](UPDATE_AND_AUTH_ACCEPTANCE_HOLD.md) before development. Historical architecture below describes the baseline, not a directive to revert current code.
+
 ## Product
 SysPulse Community is a collection of small standalone utilities and an optional unified launcher. Basic mode guides nontechnical users; Advanced mode exposes precise controls and diagnostics. Goal: lightweight native software, including low-memory PCs. Initial target Linux Mint XFCE (X11); add other Linux distributions and Windows 10/11 native backends with actual platform tests. No Wine dependency for the Windows edition.
 
