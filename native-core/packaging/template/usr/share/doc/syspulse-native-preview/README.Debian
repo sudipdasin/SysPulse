@@ -37,3 +37,10 @@ root-private /var/lib/syspulse-native-recovery-* directory. Recovery requires
 explicit administrator review; automatic rollback and background installs are
 not enabled. No physical Mint/PolicyKit or real native channel acceptance.
 No production release implied.
+
+Reports now includes opt-in automatic signed update discovery, off by default.
+The private account preference persists across launches. Checks run after ten
+seconds and then at six-hour intervals only while the app is visible and idle;
+manual checking remains available. No automatic installation or elevation.
+Disabling prevents future checks; an in-flight request can finish and its
+result is discarded. A source build cannot contact the production feed.

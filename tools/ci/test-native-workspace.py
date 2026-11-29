@@ -18,7 +18,7 @@ native-system-tools native-helper-invalid native-apt-plan native-package-helper-
 native-administration native-backup native-desktop-report native-diagnostics-parity
 native-deep-storage native-task-view native-diagnostic-learning native-gui-layout
 native-gui-search native-gui-palette native-admin-request native-update-policy
-native-admin-session native-update-check native-update-transaction native-update-helper-invalid'''.split())
+native-admin-session native-update-check native-update-transaction native-update-helper-invalid native-update-schedule'''.split())
 
 
 def output(*cmd):

@@ -4,9 +4,9 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 # Development source is not a new release. Never overwrite/reissue an old version.
 : "${SYSPULSE_PACKAGE_VERSION:?Assign an explicit reviewed package version before packaging}"
 [[ $# == 1 ]] || { echo 'Specify a new explicit output filename'; exit 1; }
-[[ "$SYSPULSE_PACKAGE_VERSION" =~ ^[0-9][0-9A-Za-z.+~:-]*$ ]] || { echo 'Invalid package version'; exit 1; }
+[[ "$SYSPULSE_PACKAGE_VERSION" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})~native\.r[1-9][0-9]{0,5}\+preview[1-9][0-9]{0,5}$ ]] || { echo 'Invalid package version'; exit 1; }
 dpkg --validate-version "$SYSPULSE_PACKAGE_VERSION"
-dpkg --compare-versions "$SYSPULSE_PACKAGE_VERSION" gt '3.0.0~native.r11+preview1' || { echo 'Version must exceed the existing R11 package'; exit 1; }
+dpkg --compare-versions "$SYSPULSE_PACKAGE_VERSION" gt '3.0.0~native.r13+preview1' || { echo 'Version must exceed the existing R13 package'; exit 1; }
 output=$1
 output=$(realpath -m -- "$output")
 [[ ! -e "$output" && ! -e "$output.sha256" ]] || { echo "Refusing to overwrite an existing artifact"; exit 1; }
@@ -16,7 +16,7 @@ cmake -S "$root" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS='
 cmake --build "$work/build" -j2
 ctest --test-dir "$work/build" --output-on-failure
 testlist=$(ctest --test-dir "$work/build" -N)
-for suite in native-dashboard-x11 native-gui-layout native-diagnostic-learning native-admin-session native-update-check native-update-transaction native-update-helper-invalid; do
+for suite in native-dashboard-x11 native-gui-layout native-diagnostic-learning native-admin-session native-update-check native-update-transaction native-update-helper-invalid native-update-schedule; do
     grep -Eq "Test +#[0-9]+: ${suite}$" <<< "$testlist" || { echo "Required test missing: $suite"; exit 1; }
 done
 cp -a "$root/packaging/template" "$work/package"
