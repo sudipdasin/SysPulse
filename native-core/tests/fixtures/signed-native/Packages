@@ -1,0 +1,13 @@
+Package: syspulse-native-preview
+Version: 3.0.0~native.r12+preview1
+Architecture: amd64
+Filename: pool/3.0.0~native.r12+preview1.deb
+Size: 824
+SHA256: ad03e06e8ec8f3d5ac0069b699dd9faba3a1fcf012b8b9e37298414317d5867f
+
+Package: syspulse-native-preview
+Version: 3.0.0~native.r13+preview1
+Architecture: amd64
+Filename: pool/3.0.0~native.r13+preview1.deb
+Size: 824
+SHA256: e50ab289a39bd525a3721061090f7690b4ea00365d3ea48c077dae464aa1b587

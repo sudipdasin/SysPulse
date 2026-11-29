@@ -6,6 +6,7 @@
 #include <sstream>
 #include <set>
 #if defined(__linux__)
+#include "syspulse/native/admin_session.hpp"
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -29,6 +30,7 @@ std::optional<Command> commandFor(Operation a,const std::string& unit){
     if(a==Operation::OfflineInfo){if(!offlinePath(unit))return {};return Command{"/usr/bin/udisksctl",{"info","--block-device",unit},false};}
     if(a==Operation::OfflineCheck||a==Operation::OfflineRepair){if(!offlineObject(unit))return {};return Command{"/usr/bin/gdbus",{"call","--system","--dest","org.freedesktop.UDisks2","--object-path",unit,"--method",a==Operation::OfflineCheck?"org.freedesktop.UDisks2.Filesystem.Check":"org.freedesktop.UDisks2.Filesystem.Repair","--timeout","1800","{}"},false};}
     if(a==Operation::ApplyUpgrade||a==Operation::ApplyRepair){if(!validPlanToken(unit))return {};return Command{"/usr/bin/pkexec",{"/usr/bin/syspulse-native-package-helper",a==Operation::ApplyUpgrade?"upgrade":"repair",unit},true};}
+    if(a==Operation::InstallNativeUpdate){if(!validPlanToken(unit))return {};return Command{"/usr/bin/pkexec",{"/usr/bin/syspulse-native-update-helper",unit},true};}
     if(!unit.empty())return {};
     switch(a){
     case Operation::OfflineInventory:return Command{"/usr/bin/lsblk",{"--json","--list","--output","PATH,UUID,FSTYPE,MAJ:MIN,TYPE,RO,MOUNTPOINTS,SIZE"},false};
@@ -60,7 +62,9 @@ std::optional<Command> commandFor(Operation a,const std::string& unit){
     case Operation::DisableCompression:return Command{"/usr/bin/pkexec",{"/usr/bin/syspulse-native-memory-helper","disable"},true};
     case Operation::Audit:return Command{"/usr/bin/dpkg",{"--audit"},false};case Operation::PreviewClean:return Command{"/usr/bin/pkexec",{"/usr/bin/apt-get","-s","autoclean"},true};case Operation::Refresh:return Command{"/usr/bin/pkexec",{"/usr/bin/apt-get","update"},true};case Operation::Clean:return Command{"/usr/bin/pkexec",{"/usr/bin/apt-get","autoclean"},true};case Operation::ListServices:return Command{"/usr/bin/systemctl",{"--user","--no-pager","--plain","--no-legend","list-units","--type=service","--all"},false};default:return {};}}
 std::vector<Service> parseServices(const std::string& text){std::vector<Service> out;if(text.size()>65536)return out;std::istringstream in(text);std::string line;std::set<std::string> seen;while(std::getline(in,line)){std::istringstream r(line);std::string name,load,active,sub;if(!(r>>name>>load>>active>>sub)||!unitOk(name)||load!="loaded")continue;if(!seen.insert(name).second||out.size()>=256)return {};if(active=="active"||active=="inactive"||active=="failed"||active=="activating"||active=="deactivating")out.push_back({name,active});}return out;}
+Job::Job()=default;
 Job::~Job(){
+    if(adminJob_.valid())adminJob_.wait();
 #if defined(__linux__)
 if(fd_>=0)close(fd_);
 if(pid_>0){int status;waitpid(pid_,&status,WNOHANG);}
@@ -81,8 +85,25 @@ bool permitted(const Command& c){
     return !c.args.empty()&&(match(commandFor(Operation::OfflineInfo,c.args.back()))||match(commandFor(Operation::StartService,c.args.back()))||match(commandFor(Operation::StopService,c.args.back()))||match(commandFor(Operation::RestartUserService,c.args.back()))||match(commandFor(Operation::StartSystemService,c.args.back()))||match(commandFor(Operation::StopSystemService,c.args.back()))||match(commandFor(Operation::RestartSystemService,c.args.back()))||match(commandFor(Operation::ApplyUpgrade,c.args.back()))||match(commandFor(Operation::ApplyRepair,c.args.back())));
 }
 }
+bool Job::lockAdmin(){
+#if defined(__linux__)
+    return !active()&&!adminFault_&&(!admin_||admin_->lock());
+#else
+    return false;
+#endif
+}
+std::string Job::adminStatus()const{
+#if defined(__linux__)
+    if(adminJob_.valid())return "Admin: working";
+    if(adminFault_)return "Admin: inspect outcome";
+    if(admin_&&admin_->uncertain())return "Admin: inspect outcome";
+    if(admin_&&admin_->connected())return "Admin: session / Ctrl+L locks";
+#endif
+    return "Admin: locked";
+}
 bool Job::start(const Command& c){
 #if defined(__linux__)
+    if(c.admin){if(active()||adminFault_||getuid()==0||getuid()!=geteuid())return false;auto request=adminRequestFor(c);if(!request)return false;if(!admin_)admin_=std::make_unique<AdminSession>();try{adminJob_=std::async(std::launch::async,[this,request]{return admin_->execute(*request);});}catch(...){return false;}return true;}
     struct stat st{};if(active()||!permitted(c)||c.exe.rfind("/usr/bin/",0)!=0||stat(c.exe.c_str(),&st)||!S_ISREG(st.st_mode)||st.st_uid!=0||(st.st_mode&0022)||access(c.exe.c_str(),X_OK)||c.args.size()>16||(ordinaryRequired(c)&&(!getuid()||getuid()!=geteuid())))return false;
     std::vector<char*> args{const_cast<char*>(c.exe.c_str())};for(auto& a:c.args){if(a.size()>256||a.find('\0')!=a.npos)return false;args.push_back(const_cast<char*>(a.c_str()));}args.push_back(nullptr);
     int p[2];if(pipe2(p,O_CLOEXEC))return false;int flags=fcntl(p[0],F_GETFL);if(flags<0||fcntl(p[0],F_SETFL,flags|O_NONBLOCK)){close(p[0]);close(p[1]);return false;}auto child=fork();if(child<0){close(p[0]);close(p[1]);return false;}if(child==0){close(p[0]);if(dup2(p[1],1)<0||dup2(p[1],2)<0)_exit(126);close(p[1]);int n=open("/dev/null",O_RDONLY|O_CLOEXEC);if(n<0||dup2(n,0)<0)_exit(126);close(n);setenv("LC_ALL","C",1);setenv("SYSTEMD_COLORS","0",1);execv(c.exe.c_str(),args.data());_exit(127);}close(p[1]);pid_=child;fd_=p[0];exited_=false;result_={};return true;
@@ -92,6 +113,7 @@ bool Job::start(const Command& c){
 }
 std::optional<Result> Job::poll(){
 #if defined(__linux__)
+    if(adminJob_.valid()){if(adminJob_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return {};try{return adminJob_.get();}catch(...){adminFault_=true;admin_.reset();return Result{125,false,"Administrator worker interrupted. Inspect system state and restart SysPulse before retrying."};}}
     if(!active())return {};
     std::array<char,4096> b{};for(unsigned i=0;i<16&&fd_>=0;++i){auto n=read(fd_,b.data(),b.size());if(n>0){auto take=std::min<std::size_t>(65536-result_.output.size(),static_cast<std::size_t>(n));result_.output.append(b.data(),take);if(take<static_cast<std::size_t>(n))result_.truncated=true;}else if(n==0){close(fd_);fd_=-1;}else if(errno!=EAGAIN&&errno!=EINTR){close(fd_);fd_=-1;result_.truncated=true;}else break;}
     if(!exited_){int status{};auto r=waitpid(pid_,&status,WNOHANG);if(r==pid_){exited_=true;result_.code=WIFEXITED(status)?WEXITSTATUS(status):-1;}else if(r<0&&errno!=EINTR){exited_=true;}}

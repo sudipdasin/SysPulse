@@ -22,3 +22,18 @@ Desktop / reports adds optional native desktop tool launchers (not internal
 implementations of those tools) and an explicit redacted local report export.
 Reports are saved in the owned account home with private permissions, no
 overwrite. External tool execution not tested in the current environment.
+
+Development integration: approved internal administrator actions route through a
+private PolicyKit broker; Ctrl+L or Lock admin revokes the idle connection,
+minimizing also revokes it, and the broker expires after five minutes idle.
+Interrupted actions are not replayed. This has not passed real desktop
+PolicyKit acceptance. The native update discovery button checks a separately
+signed native channel, with the existing pinned Alpha owner public key; legacy
+packages and wrong channels are refused. Native channel provisioning remains pending. A reviewed update independently
+verifies signed metadata, the exact candidate and prior recovery package,
+restricts the APT simulation to the native package, then uses dpkg with
+no forced downgrade. Prior signed recovery evidence is retained in a
+root-private /var/lib/syspulse-native-recovery-* directory. Recovery requires
+explicit administrator review; automatic rollback and background installs are
+not enabled. No physical Mint/PolicyKit or real native channel acceptance.
+No production release implied.

@@ -16,13 +16,17 @@ cmake -S "$root" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS='
 cmake --build "$work/build" -j2
 ctest --test-dir "$work/build" --output-on-failure
 testlist=$(ctest --test-dir "$work/build" -N)
-for suite in native-dashboard-x11 native-gui-layout native-diagnostic-learning; do
+for suite in native-dashboard-x11 native-gui-layout native-diagnostic-learning native-admin-session native-update-check native-update-transaction native-update-helper-invalid; do
     grep -Eq "Test +#[0-9]+: ${suite}$" <<< "$testlist" || { echo "Required test missing: $suite"; exit 1; }
 done
 cp -a "$root/packaging/template" "$work/package"
+# The source workspace may inherit setgid from a shared directory.
+# Debian control and data directories must have ordinary package permissions.
+find "$work/package" -type d -exec chmod 00755 {} +
+chmod 00755 "$work/package/DEBIAN"
 sed -i "s/^Version:.*/Version: $SYSPULSE_PACKAGE_VERSION/" "$work/package/DEBIAN/control"
 mkdir -p "$work/package/usr/bin"
-for pair in 'syspulse-dashboard-x11 syspulse-native-preview' 'syspulse-inspect syspulse-native-inspect' 'syspulse-sample syspulse-native-sample' 'syspulse-native-memory-helper syspulse-native-memory-helper' 'syspulse-native-package-helper syspulse-native-package-helper'; do
+for pair in 'syspulse-dashboard-x11 syspulse-native-preview' 'syspulse-inspect syspulse-native-inspect' 'syspulse-sample syspulse-native-sample' 'syspulse-native-memory-helper syspulse-native-memory-helper' 'syspulse-native-package-helper syspulse-native-package-helper' 'syspulse-native-admin-session syspulse-native-admin-session' 'syspulse-native-update-helper syspulse-native-update-helper'; do
     read -r bin dest <<< "$pair"
     install -m755 "$work/build/$bin" "$work/package/usr/bin/$dest"
     strip --strip-unneeded "$work/package/usr/bin/$dest"
