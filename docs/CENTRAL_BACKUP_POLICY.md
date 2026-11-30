@@ -1,0 +1,7 @@
+# Central backup policy — owner blueprint addendum (2026-12-01)
+
+This policy applies to this repository and its workspaces, and is inherited from Master CI's fleet-wide governance. The single online backup destination is the owner's configured private GitHub Central Backup Vault (destination supplied by the authenticated controller). Keep independent local copies; do not create per-project backup repositories.
+
+Before critical repair, reconciliation, merge or release, require a verified local snapshot and a verified online snapshot. Use repository-ID-scoped, versioned encrypted Git bundles and split archives stored as release assets; preserve exact references, SHA-256 manifests, coverage/exclusions and independent download/restore evidence. Capture accessible Git history, LFS, submodules, release assets, metadata and workspace files where applicable. Never upload credentials, private signing keys or unreviewed secrets. Check private visibility, scoped permissions, free capacity and applicable limits; block critical publication if required evidence is missing. Preserve older snapshots; no unattended deletion, paid capacity, source writes, force pushes, GitHub Actions or CircleCI activation. Exclude the vault from recursive backup. Keep local/off-site copies for GitHub account loss. Owner-initiated Command Center operations and Master CI policy remain authoritative; stricter existing controls remain binding.
+
+This is a governing blueprint addendum, not proof of implemented automation or uploaded backups.
