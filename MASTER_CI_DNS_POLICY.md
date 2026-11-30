@@ -1,0 +1,7 @@
+# Mandatory Master CI development continuity
+
+Owner directive 2026-12-01. All development agents must apply the central DNS-independent source recovery standard before source-dependent work. Do not treat direct chat-runtime GitHub DNS, sandbox Git credentials or a new PAT as prerequisites. Read the authoritative [fleet standard](https://github.com/sudipdasin/CI-Master-Control/blob/policy/dns-independent-fleet-20261201/docs/DNS_INDEPENDENT_DEVELOPMENT_POLICY.md).
+
+Use the authorized GitHub connector to pin exact repository, ref, commit and tree; resume the isolated persistent authorized workspace only after quota/scope/expiry checks; transfer missing hash-verified blobs in bounded binary-safe batches. Verify complete exact checkout, file modes, clean status and Git fsck before tests. Retain durable private receipts and manifests; snapshot, stop and verify resume, and reconstruct on expiry. Never confuse shallow source recovery with full history or project qualification. Do not repeat DNS troubleshooting when connector recovery is available.
+
+No credential injection, private-source exposure, force pushes, unauthorized provider charges, automatic production publication or GitHub Actions/CircleCI until explicitly reauthorized. Preserve this project's architecture, privacy, integration and release gates. Discovery and policy registration do not establish access or execution approval. This documentation branch is staged for adoption; no application runtime or release changes.
