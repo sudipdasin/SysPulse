@@ -1,3 +1,5 @@
+> **Owner-confirmed Vercel usage — 2026-12-03:** The owner explicitly stated “vercel usage is fine, add to blueprint.” Vercel is approved for routine scoped development, isolated Linux builds, testing and source recovery across authorized projects. Treat the statement as current owner confirmation of acceptable routine usage, not a numerical quota reading or unlimited future capacity. The known billing endpoint HTTP 404 `costs_not_found` alone is not a reason to repeatedly stop work or ask the owner to reconfirm usage; use available plan/usage evidence and bounded jobs with existing free-only controls. Escalate only a concrete quota, cost, permission, scope or safety problem, or an inability to establish that a proposed job cannot incur charges. Preserve free-only operation, no paid upgrades/overages, project isolation, verified cleanup, and all existing acceptance gates. GitHub Actions, CircleCI and TinyFish remain disabled.
+
 # SysPulse native C++ modernization — R1, 2026-11-28
 
 ## Owner direction and boundaries
