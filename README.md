@@ -9,7 +9,7 @@ Open-source native system maintenance, diagnostics and administration. Linux Min
 
 ## Current development
 
-**Current native R13 development — not a production release.** Continue only from [integration/native-functional-parity](https://github.com/sudipdasin/SysPulse/tree/integration/native-functional-parity), subject to the repository repair and validation record. [Workspace reconciliation](docs/WORKSPACE_RECONCILIATION_20261129.md), [native rewrite blueprint](docs/NATIVE_CPP_REWRITE_20261128.md) and [owner acceptance hold](docs/UPDATE_AND_AUTH_ACCEPTANCE_HOLD.md) govern current work. Alpha39 remains a protected functional reference on [integration/alpha39](https://github.com/sudipdasin/SysPulse/tree/integration/alpha39); its historical build evidence below is not evidence for R13. Do not use main or historical preview branches as the native development baseline.
+**Current native R105 reconciled engineering source — not a production release.** Continue only from [integration/native-functional-parity](https://github.com/sudipdasin/SysPulse/tree/integration/native-functional-parity), subject to the repository repair and validation record. [Workspace reconciliation](docs/WORKSPACE_RECONCILIATION_20261129.md), [native rewrite blueprint](docs/NATIVE_CPP_REWRITE_20261128.md) and [owner acceptance hold](docs/UPDATE_AND_AUTH_ACCEPTANCE_HOLD.md) govern current work. Alpha39 remains a protected functional reference on [integration/alpha39](https://github.com/sudipdasin/SysPulse/tree/integration/alpha39); its historical build evidence below is not evidence for R105. Do not use main or historical preview branches as the native development baseline.
 
 Owner-supplied laptop transcript at exact commit b6a7cb1e9ec77271fb8c103574eca640e78da701 records 286 passing distinct checks, one expected skip, zero failures, and repeated native UBSan checks. On 2026-11-28 the first free AppVeyor hosted build succeeded at exact source commit `df76ac5ca220b2378f1b93c9059b70f990f48695`: native Qt/C++ compilation, 74/74 CTest suites, 31 required package entries, evaluation DEB checksum and both artifact uploads passed. Actual installed signed upgrade, physical Mint acceptance, independent downloaded-artifact verification and production release approval remain outstanding.
 
@@ -63,3 +63,6 @@ See [R104 FORCE milestones and reproducible qualification](docs/NATIVE_R104_FORC
 
 ### R105 local development checkpoint
 See [R105 FORCE milestones and qualification](docs/NATIVE_R105_FORCE_MILESTONES.md). Engineering-only; installation acceptance hold unchanged.
+
+### Canonical R105 reconciliation
+See [source reconciliation and live AI qualification](docs/NATIVE_R105_CANONICAL_RECONCILIATION.md). The full native source is recovered; the exact R105 gateway is staged, not live-qualified. Installation acceptance hold remains.

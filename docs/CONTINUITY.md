@@ -186,3 +186,6 @@ R103 integrity verified (803 manifest entries); see [R104 FORCE milestones](NATI
 
 ### R105 local engineering checkpoint — 2026-12-04
 R104 manifest verified (824 entries). Shared preference record validation and atomic publication, consent serialization, reviewed restoration anchoring, journal name identity, and cache review inode pinning integrated. 86 ordinary-account passes plus four distinct disposable root-context suites passed (90/93 unique, three skips); gateway 22/22; actual preference test 102 assertions with UBSan repeat; internal DEB and four extracted GUI views qualified offline. See [R105 FORCE report](NATIVE_R105_FORCE_MILESTONES.md). Same-UID final name races, real signed update, physical XFCE/administrator auth and canonical reconciliation remain unresolved. No remote release or installation recommendation.
+
+### R105 canonical reconciliation — 2026-12-04
+See [canonical source and live AI qualification](NATIVE_R105_CANONICAL_RECONCILIATION.md). Exact verified source commit `3dbe28df5fd5bad254d0ed88a4ac4ed3a3db4493`; 777 retained files match, zero existing paths removed. R105 Worker version 22 staged only; live quota 10/10 exhausted. Preserve all acceptance holds; no new feature expansion before AI qualification and repository continuity verification. Do not treat historical R97 deployment or R13 README as the current source baseline.
