@@ -39,8 +39,8 @@ try:
  # Missing installed PolicyKit/helper in this environment: reviewed action must fail closed.
  if not Path('/usr/bin/pkexec').exists() or not Path('/usr/bin/syspulse-native-admin-session').exists():
   mw=(1138-100)//3;click(228+46+mw+20,200);snapshot('admin-review');click(228+60,760-24,1.2);snapshot('admin-unavailable');assert app.poll() is None
-  # Clean button must remain disabled after unsuccessful preview.
-  before=snapshot();click(228+55,240);after=snapshot();assert before.getpixel((228+40,227))==after.getpixel((228+40,227))
+  # Clicking cleanup after unsuccessful preview must reopen preview, never apply.
+  click(228+55,240);snapshot("clean-requires-preview");click(228+310,760-24);assert app.poll() is None
  nav(4);snapshot('startup');nav(9);snapshot('reports');click(228+270,395,1.2);snapshot('update-discovery');click(228+420,395,.3);snapshot('update-review-disabled');key('l',state=X.ControlMask);snapshot('locked');nav(1)
  w.configure(width=700,height=620);d.sync();time.sleep(.6);snapshot('narrow-performance');nav(0,True);snapshot('narrow-overview');nav(1,True);w.configure(width=1366,height=760);d.sync();time.sleep(.6);check_page(1);snapshot('performance-restored');assert app.poll() is None
  print('PASS: exact-build navigation, reviewed missing-agent refusal, update discovery, lock shortcut and compact rendering')

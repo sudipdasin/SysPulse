@@ -12,17 +12,18 @@ class AdminSession {
 public:
     AdminSession()=default; ~AdminSession();
     AdminSession(const AdminSession&)=delete; AdminSession& operator=(const AdminSession&)=delete;
-    Result execute(const AdminRequest&);
+    Result execute(const AdminRequest&,bool allowAuthenticate=true);
     bool lock() noexcept;
     bool ready()const noexcept{return lifecycle_.state()==AdminLifecycle::State::Ready;}
     bool connected()const noexcept;
     bool uncertain()const noexcept{return lifecycle_.state()==AdminLifecycle::State::Uncertain;}
 };
-// Shared bounded framing used by both endpoints. Timeout is for authentication only.
-bool adminSend(int fd,std::string_view bytes);
-bool adminReadLine(int fd,std::string& line,std::size_t limit,int timeoutMs=-1);
-bool adminReadExact(int fd,std::string& bytes,std::size_t count);
-bool adminSendResult(int fd,const Result&);
-std::optional<Result> adminReceiveResult(int fd);
+// Shared bounded framing used by both endpoints. A deadline covers the entire frame;
+// timeout never establishes that an in-flight action did not occur.
+bool adminSend(int fd,std::string_view bytes,int timeoutMs=30000);
+bool adminReadLine(int fd,std::string& line,std::size_t limit,int timeoutMs=30000);
+bool adminReadExact(int fd,std::string& bytes,std::size_t count,int timeoutMs=30000);
+bool adminSendResult(int fd,const Result&,int timeoutMs=30000);
+std::optional<Result> adminReceiveResult(int fd,int timeoutMs=900000);
 bool adminTrustedExecutable(const std::string& path);
 }

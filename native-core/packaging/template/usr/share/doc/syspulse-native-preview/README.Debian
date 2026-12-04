@@ -1,4 +1,4 @@
-SysPulse Native R11 Linux administration evaluation. Coexists with Alpha 39.
+SysPulse Native R20 Linux administration evaluation. Coexists with Alpha 39.
 Run as an ordinary desktop account, not root. Reviewed APT upgrades and repair
 require matching successful preview and separate authorization. APT takes its
 own transaction locks after the helper rechecks the plan; a race remains.
@@ -44,3 +44,47 @@ seconds and then at six-hour intervals only while the app is visible and idle;
 manual checking remains available. No automatic installation or elevation.
 Disabling prevents future checks; an in-flight request can finish and its
 result is discarded. A source build cannot contact the production feed.
+
+R17 adds a root-private durable update transaction journal at
+/var/lib/syspulse-native-update/current, retained signed candidate and recovery
+archives, package health and disk checks, and installation replay safeguards.
+Administrator-only helper --status reports the recorded state; --reconcile TOKEN
+can close an uncertain journal only when the installed baseline is verified;
+--recover TOKEN requests a reviewed single-package rollback of a completed
+transaction. No automatic retry, rollback or desktop elevation is added.
+These paths are engineering-only until actual desktop acceptance.
+
+R20 exposes routine repair, cleanup and optimization in normal System Tools.
+Actions without a fresh review open the matching preview; apply remains separate.
+Reversible XFCE compositor controls and distribution fstrim.timer controls
+use fixed operations, followed by read-back verification. Missing optional
+utilities report unavailable. Actual desktop mutations still require Mint acceptance.
+
+R24 adds Settings & help, exact package version and distinct native window class.
+The desktop launcher identifies the native preview without hiding or removing
+legacy SysPulse. The standard legacy QSettings INI is inspected read-only;
+only the artwork preference is imported on explicit user action after recheck.
+Legacy update consent, channel, signing keys, schedules and receipts are never
+copied. The existing native update preference stays independent.
+Read-only initial bootstrap admission is available in the trusted source-built
+syspulse-inspect executable: --verify-legacy-bootstrap SNAPSHOT DEB VERSION SHA256.
+It requires an independently pinned package-owned legacy Alpha trust anchor,
+current signed native metadata and the exact reviewed native package. It does
+not install, elevate, publish, or remove the old application. A legacy build
+without that anchor cannot automatically bootstrap. Live signed publication
+and desktop migration acceptance remain outstanding.
+
+R25 hardens release-operator admission: the independently trusted source-built
+syspulse-inspect --verify-native-package DEB VERSION SHA256 checks the exact
+reviewed bytes, package identity, control layout, full payload and embedded
+owner public key before signing. A digest is not authentication. The native
+snapshot builder requires this inspector and never runs candidate binaries.
+The signed index filename must be the canonical pool/<version>.deb path.
+No signing, publication, installation or migration is performed by the inspector.
+
+R69 adds verified private tree backups and a required fresh configured
+Timeshift OS snapshot for covered critical package/update/TRIM changes.
+Timeshift is an optional runtime provider but these mutations refuse without
+it. OS snapshots are not personal-data or whole-disk backups. Restore tree
+publishes a new directory and never overwrites the live source. Actual OS
+snapshot/restore and target desktop acceptance remain outstanding.

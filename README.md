@@ -54,3 +54,12 @@ Only explicitly approved free AppVeyor hosted builds or local builds; GitHub Act
 The 0.x X11 previews, source-intake prototypes and earlier mutable evaluation services are historical experiments or checkpoints, not current installers. R13 is a separate current native C++ rewrite candidate, not yet a compliant replacement. Do not distribute historical or incomplete candidates as the established application. Preserve historical source and releases.
 
 GNU GPL v3; see LICENSE and upstream source attribution. Pro work belongs in a separate repository under applicable upstream licensing.
+
+## R52 local engineering checkpoint
+See [bounded autonomous service recovery](docs/NATIVE_R52_AUTONOMOUS_REPAIR.md). New opt-in ordinary-user audio service recovery; the production acceptance hold is unchanged.
+
+### R104 local development checkpoint
+See [R104 FORCE milestones and reproducible qualification](docs/NATIVE_R104_FORCE_MILESTONES.md). Engineering-only; the existing installation acceptance hold remains in effect.
+
+### R105 local development checkpoint
+See [R105 FORCE milestones and qualification](docs/NATIVE_R105_FORCE_MILESTONES.md). Engineering-only; installation acceptance hold unchanged.

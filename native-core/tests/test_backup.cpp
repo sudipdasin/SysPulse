@@ -26,5 +26,6 @@ int main(){char dir[]="/tmp/syspulse-copy-test-XXXXXX";if(!mkdtemp(dir))return 1
  fs::create_hard_link(s,cleanup.p/"hard");if(review.prepare(s,cleanup.p/"new"))return 17;
  fs::remove(cleanup.p/"hard");if(!review.prepare(s,cleanup.p/"new"))return 18;
  fs::rename(s,cleanup.p/"old");std::ofstream(s)<<"abc";if(review.apply().published)return 19;
+ std::ofstream(s)<<"abc";if(!review.prepareImage(s,cleanup.p/"cancelled"))return 20;unsigned calls=0;if(review.apply([&]{return ++calls>=3;}).published||fs::exists(cleanup.p/"cancelled"))return 21;
  std::cout<<"Actual verified backup and restore, no overwrite, cancel, replay, symlink, hardlink and changed identity passed.\n";
 }

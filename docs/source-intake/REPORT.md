@@ -60,3 +60,37 @@ Optional in-memory authorization for seven fixed built-in administrator catalog 
 
 ### Unified session checkpoint
 Integrated the three remaining privileged internal routes (signed updater, protected-volume scan and system service management) through a typed protocol; actual release acceptance remains pending.
+
+### R38 native reliability checkpoint
+Existing SP-001/SP-002/SP-005/SP-006 diagnostic execution and SMART reporting boundaries hardened: bounded administrator framing, executable trust-path validation, and conservative live standby disposition. No source script execution or new automatic system changes; no intake ID promoted to complete. See `docs/NATIVE_R38_ADMIN_TRANSPORT.md`.
+
+### R43 storage recovery adaptation
+Reviewed filesystem repair script and both SysDiag suites for loop-image discovery and read-only storage/SMART diagnostics. Native R43 implements conservative counter and topology evidence, active-user preflight, sticky mutation hold and an offline copy-first candidate. No forced repair/unmount or wholesale process termination imported. Actual e2fsck and physical storage acceptance still pending; see NATIVE_R43_STORAGE_RECOVERY.md.
+
+### R45 native diagnostic reliability checkpoint
+Re-reviewed project Bash diagnostic and maintenance sources, including current-directory batch, USB autosuspend, input-toggle and low-memory tuning. Adapted bounded USB runtime-power evidence in the native diagnostic engine (SP-001/SP-004), with unavailable state explicit and no automatic power changes. GUI self-reported outcomes now feed the existing pointer-learning history only after verified typed trials, fresh readback and durable private receipts; ineffective actions are demoted. Shared filesystems do not hold private recovery receipts. No intake ID promoted to complete; original scripts, actual personal logs and unsafe mutations excluded. See continuity and engineering validation.
+
+### R66 limited filesystem recovery
+SP-007: real disposable checksummed EXT image primary free-count correction tested. Full e2fsck and independent physical-disk qualification remain pending; no intake ID promoted to complete. No original scripts executed or transferred. See [R66 recovery scope](../NATIVE_R66_EXT_SUMMARY_RECOVERY.md).
+
+### R71 offline image archive
+SP-007: large offline regular-image backup/restore added, with no physical block-device writes. Reviewed existing filesystem maintenance script without execution; unsafe forced repair/unmount excluded. No intake completion claimed. See NATIVE_R71_IMAGE_BACKUP.md.
+
+### R72 offline OS tree recovery
+Reviewed existing filesystem/maintenance script patterns locally without execution. Reuse distribution rsync for reviewed copy-only recovery; exclude forced repair, unmount and live modification patterns. No new intake ID or licensing claim. See NATIVE_R72_OFFLINE_TREE.md.
+
+### R73 atomic offline staged-tree rollback
+Re-reviewed the supplied diagnostic and filesystem-maintenance patterns for backup/restore safety without executing or redistributing the scripts. The existing SP-007 copy-first scope is retained; no forced live repair, cleanup of recovery files, unmount, or raw disk writes. Native transactional exchange uses verified offline copies and explicit undo; no intake ID promoted to complete. See NATIVE_R73_OFFLINE_ROLLBACK.md.
+
+### R74 interrupted offline rollback
+Reviewed existing filesystem-maintenance source patterns without execution. Retain SP-007 copy-first and forced repair/unmount exclusions; no new source-intake ID promoted. Actual process-interruption qualification strengthens offline rollback recovery. See NATIVE_R74_INTERRUPTED_ROLLBACK.md.
+
+### R77 independent package evidence
+Reviewed the supplied SysDiag package-diagnostics/repair sections and log diagnostic script locally without execution. Both SysDiag suites count only audit lines beginning `dpkg:`, which misses the genuine zero-exit nonempty unpacked-package report demonstrated by the disposable fixture. Native verification rejects any nonempty audit, independently simulates APT dependency checking, and retains mandatory backup and recovery holds. No unattended package repair, suppression of errors, original script or personal log transferred. No intake ID promoted to complete.
+
+### R78 recovery qualification
+Reviewed the supplied system diagnosis/repair script's backup and package-diagnosis portions without execution. Existing R77 audit correction retained. No unsafe original shell code or personal data imported. Native recovery now includes functional synthetic-root userspace qualification and an offline read-only block capture path; real physical-device execution and complete OS restoration remain unqualified. See `../NATIVE_R78_RESTORED_USERSPACE_AND_CAPTURE.md`.
+
+R79: reviewed supplied filesystem-maintenance script; forced in-place fsck and lazy unmount still excluded. New verified pre-image/intent/restore transaction tested only on disposable files; no source script executed or intake ID promoted.
+
+R80: re-reviewed supplied filesystem-maintenance script locally; forced in-place filesystem repair, lazy unmount and recursive ownership changes remain excluded. Native copy-first image recovery now enforces a target-bound cooperative hold and explicitly preserves interrupted bytes. No source script executed or intake ID promoted.

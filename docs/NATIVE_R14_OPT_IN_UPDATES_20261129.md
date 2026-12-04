@@ -16,6 +16,7 @@ python3 tools/build-native-update-snapshot.py \
   --package PREVIOUS_VERSION PREVIOUS_SHA256 /path/to/previous.deb \
   --package CANDIDATE_VERSION CANDIDATE_SHA256 /path/to/candidate.deb \
   --fingerprint OWNER_SIGNING_FINGERPRINT --gnupg-home /protected/keyring \
+  --inspector /trusted/source-build/syspulse-inspect \
   --output /trusted/new-native-snapshot
 ```
 

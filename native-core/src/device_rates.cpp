@@ -2,34 +2,44 @@
 #include "syspulse/native/device_rates.hpp"
 #include <algorithm>
 #include <charconv>
+#include <cerrno>
 #include <cmath>
 #include <fstream>
-#include <map>
-#include <sstream>
-#include <set>
+#include <string_view>
 #if defined(__linux__)
 #include <dirent.h>
 #include <memory>
 #endif
 namespace syspulse::native {
 namespace {
-using Key=std::pair<DeviceKind,std::string>;
+using Key=std::pair<DeviceKind,std::string_view>;
 constexpr std::size_t cap=256;
-bool validName(const std::string& name){return !name.empty()&&name.size()<=128&&name!="."&&name!=".."&&name.find_first_of("/ \t\r\n")==name.npos;}
+bool validName(const std::string& name){return !name.empty()&&name.size()<=128&&name!="."&&name!=".."&&name.find_first_of("/ \t\r\n")==name.npos&&name.find('\0')==name.npos;}
 #if defined(__linux__)
 std::optional<std::string> readSmall(const std::string& path){std::ifstream f(path,std::ios::binary);std::array<char,1024> b{};if(!f)return {};f.read(b.data(),b.size());if(f.bad()||!f.eof())return {};return std::string(b.data(),static_cast<std::size_t>(f.gcount()));}
-std::optional<std::uint64_t> number(const std::string& value){std::istringstream stream(value);std::string token,extra;if(!(stream>>token)||(stream>>extra))return {};std::uint64_t n{};auto r=std::from_chars(token.data(),token.data()+token.size(),n);return r.ec==std::errc{}&&r.ptr==token.data()+token.size()?std::optional<std::uint64_t>(n):std::nullopt;}
+constexpr std::string_view whitespace=" \t\n\r\v\f";
+std::optional<std::uint64_t> nextNumber(std::string_view& value){auto start=value.find_first_not_of(whitespace);if(start==value.npos)return {};value.remove_prefix(start);auto end=value.find_first_of(whitespace);auto token=value.substr(0,end);std::uint64_t n{};auto r=std::from_chars(token.data(),token.data()+token.size(),n);if(r.ec!=std::errc{}||r.ptr!=token.data()+token.size())return {};value.remove_prefix(token.size());return n;}
+std::optional<std::uint64_t> number(std::string_view value){auto n=nextNumber(value);return n&&value.find_first_not_of(whitespace)==value.npos?n:std::nullopt;}
 std::optional<std::uint64_t> readNumber(const std::string& path){auto raw=readSmall(path);return raw?number(*raw):std::nullopt;}
-std::optional<DeviceCounter> disk(const std::string& name,const std::string& root){const auto dir=root+name+"/";auto first=readNumber(dir+"diskseq");if(!first||!*first)return {};auto stats=readSmall(dir+"stat");auto last=readNumber(dir+"diskseq");if(!stats||first!=last)return {};std::istringstream stream(*stats);std::array<std::uint64_t,11> fields{};std::string t;for(auto& f:fields){if(!(stream>>t))return {};auto v=number(t);if(!v)return {};f=*v;}return DeviceCounter{DeviceKind::Disk,name,std::to_string(*first),fields[2],fields[6]};}
+std::optional<DeviceCounter> disk(const std::string& name,const std::string& root){const auto dir=root+name+"/";auto first=readNumber(dir+"diskseq");if(!first||!*first)return {};auto stats=readSmall(dir+"stat");auto last=readNumber(dir+"diskseq");if(!stats||first!=last)return {};std::string_view stream(*stats);std::array<std::uint64_t,11> fields{};for(auto& f:fields){auto v=nextNumber(stream);if(!v)return {};f=*v;}return DeviceCounter{DeviceKind::Disk,name,std::to_string(*first),fields[2],fields[6]};}
 std::optional<std::string> netId(const std::string& dir){auto a=readNumber(dir+"ifindex"),b=readNumber(dir+"iflink");if(!a||!b||!*a||!*b)return {};return std::to_string(*a)+":"+std::to_string(*b);}
 std::optional<DeviceCounter> network(const std::string& name,const std::string& root){const auto dir=root+name+"/";auto first=netId(dir);if(!first)return {};auto rx=readNumber(dir+"statistics/rx_bytes"),tx=readNumber(dir+"statistics/tx_bytes");auto last=netId(dir);if(!rx||!tx||first!=last)return {};return DeviceCounter{DeviceKind::Network,name,*first,*rx,*tx};}
-void collect(DeviceSample& sample,const char* root,std::optional<DeviceCounter>(*reader)(const std::string&,const std::string&)){auto close=[](DIR* d){closedir(d);};std::unique_ptr<DIR,decltype(close)> dir(opendir(root),close);if(!dir)return;std::size_t examined=0;while(auto* e=readdir(dir.get())){std::string name(e->d_name);if(!validName(name))continue;if(++examined>cap||sample.counters.size()>=cap){sample.truncated=true;break;}if(auto row=reader(name,root))sample.counters.push_back(std::move(*row));}}
+void collect(DeviceSample& sample,const char* root,std::optional<DeviceCounter>(*reader)(const std::string&,const std::string&)){auto close=[](DIR* d){closedir(d);};std::unique_ptr<DIR,decltype(close)> dir(opendir(root),close);if(!dir){sample.truncated=true;return;}std::size_t examined=0;for(;;){errno=0;auto* e=readdir(dir.get());if(!e){if(errno)sample.truncated=true;break;}std::string name(e->d_name);if(!validName(name))continue;if(++examined>cap||sample.counters.size()>=cap){sample.truncated=true;break;}if(auto row=reader(name,root))sample.counters.push_back(std::move(*row));}}
 #endif
 }
-DeviceSample captureDevices(){DeviceSample s;s.time=Sample::Clock::now();
+DeviceSample detail::captureDevicesAt(const std::string& blockRoot,const std::string& networkRoot){DeviceSample s;s.time=Sample::Clock::now();
 #if defined(__linux__)
-    collect(s,"/sys/class/block/",disk);collect(s,"/sys/class/net/",network);
+    DeviceSample disks,net;collect(disks,blockRoot.c_str(),disk);collect(net,networkRoot.c_str(),network);
+    // Preserve both classes under pressure. Use the other class's unused capacity.
+    const auto dn=std::min(disks.counters.size(),cap-std::min(net.counters.size(),cap/2));
+    const auto nn=std::min(net.counters.size(),cap-dn);
+    s.truncated=disks.truncated||net.truncated||dn<disks.counters.size()||nn<net.counters.size();
+    s.counters.reserve(dn+nn);for(size_t i=0;i<dn;++i)s.counters.push_back(std::move(disks.counters[i]));for(size_t i=0;i<nn;++i)s.counters.push_back(std::move(net.counters[i]));
+#else
+    (void)blockRoot;(void)networkRoot;
 #endif
-    return s;}
-std::optional<std::vector<DeviceRate>> deviceRates(const DeviceSample& before,const DeviceSample& after){const double seconds=std::chrono::duration<double>(after.time-before.time).count();if(!(seconds>0)||!std::isfinite(seconds)||seconds>30||before.counters.size()>cap||after.counters.size()>cap)return {};std::map<Key,const DeviceCounter*> old;std::set<Key> seen;for(const auto& row:before.counters)if(!validName(row.name)||!old.emplace(Key{row.kind,row.name},&row).second)return {};std::vector<DeviceRate> result;for(const auto& row:after.counters){Key k{row.kind,row.name};if(!validName(row.name)||!seen.insert(k).second)return {};const auto it=old.find(k);if(it==old.end()||row.identity.empty()||it->second->identity!=row.identity)continue;auto rx=counterRate(it->second->read,row.read,seconds),tx=counterRate(it->second->write,row.write,seconds);if(!rx||!tx)continue;const double scale=row.kind==DeviceKind::Disk?512:1;result.push_back({row.kind,row.name,*rx*scale,*tx*scale});}return result;}
+    return s;
+}
+DeviceSample captureDevices(){return detail::captureDevicesAt("/sys/class/block/","/sys/class/net/");}
+std::optional<std::vector<DeviceRate>> deviceRates(const DeviceSample& before,const DeviceSample& after){const double seconds=std::chrono::duration<double>(after.time-before.time).count();if(!(seconds>0)||!std::isfinite(seconds)||seconds>30||before.counters.size()>cap||after.counters.size()>cap)return {};std::vector<std::pair<Key,const DeviceCounter*>> old;std::vector<Key> seen;old.reserve(before.counters.size());seen.reserve(after.counters.size());auto key=[](const DeviceCounter& row){return Key{row.kind,row.name};};auto valid=[](const DeviceCounter& row){return (row.kind==DeviceKind::Disk||row.kind==DeviceKind::Network)&&validName(row.name);};for(const auto& row:before.counters){if(!valid(row))return {};old.emplace_back(key(row),&row);}for(const auto& row:after.counters){if(!valid(row))return {};seen.push_back(key(row));}std::sort(old.begin(),old.end(),[](const auto& a,const auto& b){return a.first<b.first;});std::sort(seen.begin(),seen.end());if(std::adjacent_find(old.begin(),old.end(),[](const auto& a,const auto& b){return a.first==b.first;})!=old.end()||std::adjacent_find(seen.begin(),seen.end())!=seen.end())return {};std::vector<DeviceRate> result;result.reserve(after.counters.size());for(const auto& row:after.counters){const auto k=key(row);const auto it=std::lower_bound(old.begin(),old.end(),k,[](const auto& a,const Key& b){return a.first<b;});if(it==old.end()||it->first!=k||row.identity.empty()||it->second->identity!=row.identity)continue;auto rx=counterRate(it->second->read,row.read,seconds),tx=counterRate(it->second->write,row.write,seconds);if(!rx||!tx)continue;const double scale=row.kind==DeviceKind::Disk?512:1;result.push_back({row.kind,row.name,*rx*scale,*tx*scale});}return result;}
 }

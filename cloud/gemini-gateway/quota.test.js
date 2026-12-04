@@ -1,0 +1,9 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {reserveQuota,RESERVE_LUA,LIMITS} from './quota.js';
+const env={UPSTASH_REDIS_REST_URL:'https://fixture.upstash.io',UPSTASH_REDIS_REST_TOKEN:'test-only',SYSPULSE_QUOTA_SALT:'s'.repeat(64),VERCEL_ENV:'preview',VERCEL:'1'};
+const request=(ip='192.0.2.1')=>new Request('https://fixture.invalid/api/synthesize',{headers:{'x-vercel-forwarded-for':ip}});
+const now=new Date('2026-12-04T00:00:00Z');
+test('fixed HTTPS atomic command, pseudonymous client, bounded budget',async()=>{assert.equal(await reserveQuota(request(),env,async(url,options)=>{assert.equal(url,'https://fixture.upstash.io/');assert.equal(options.redirect,'error');const cmd=JSON.parse(options.body);assert.deepEqual(cmd.slice(0,4),['EVAL',RESERVE_LUA,'1','syspulse:gemini:quota:v1:2026-12-04']);assert.match(cmd[4],/^c:[a-f0-9]{64}$/);assert.deepEqual(cmd.slice(5),[String(LIMITS.daily),String(LIMITS.perClient),String(LIMITS.expirySeconds)]);assert.ok(!options.body.includes('192.0.2.1'));return Response.json({result:1});},now),'allowed');});
+test('no usable backend or malformed client cannot spend inference quota',async()=>{const no=()=>{throw Error('must not call');};for(const e of [{},{...env,VERCEL_ENV:'production'},{...env,UPSTASH_REDIS_REST_URL:'https://bad.invalid'},{...env,SYSPULSE_QUOTA_SALT:'short'}])assert.equal(await reserveQuota(request(),e,no,now),'unavailable');assert.equal(await reserveQuota(request('garbage'),env,no,now),'unavailable');});
+test('budget exhausted or backend failure',async()=>{assert.equal(await reserveQuota(request(),env,async()=>Response.json({result:0}),now),'limited');for(const r of [Response.json({result:'1'}),Response.json({error:'bad'}),new Response('',{status:503})])assert.equal(await reserveQuota(request(),env,async()=>r,now),'unavailable');});

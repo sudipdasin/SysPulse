@@ -1,0 +1,9 @@
+# R87 Gemini synthesis gateway — qualification source only
+
+This code is not deployed and the native desktop does not call it yet. The previous Vercel staging build verified actual Gemini generation with one synthetic 90-token request; it was a static build probe, not this runtime gateway. Keep `SYSPULSE_GEMINI_ENABLED=false`. Never embed the Gemini API key, quota credentials or quota salt in the public DEB. The dedicated Vercel project stores the Gemini credential as sensitive.
+
+This gateway accepts only consent, seven fixed local status enums and five sets of read-only check IDs (or null); at least two available votes are required. Strict majority is required to promote an unknown finding; local holds and flagged findings always remain. One bounded fixed-model request only. No raw logs, free-form prompts, tools, search grounding, paid fallback, or arbitrary commands. Production remains refused.
+
+`quota.js` provides a server-side Redis REST atomic Lua reservation, shared across instances, hard default cap 10 requests per UTC day globally and two per client per day. Requires a dedicated eligible free-only Upstash database, sensitive REST URL/token and separate random quota salt; none has been provisioned in this run. Requests fail closed if the quota backend is absent or unavailable. Client address is taken from Vercel's platform-provided forwarding headers, not from submitted JSON, and only a day-scoped HMAC is stored. A trusted direct Vercel deployment, trusted header behavior, actual shared atomic backend, persistent global limit, anti-abuse measures, terms/privacy and provider quota must be independently qualified before any public activation. Do not weaken preview authentication to test this prototype.
+
+`npm test` exercises local mocked transport/admission and quota request construction, not a live Redis database or concurrent distributed quota enforcement. No public runtime inference route, no production activation or new billing.

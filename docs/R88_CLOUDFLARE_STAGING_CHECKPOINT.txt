@@ -1,0 +1,9 @@
+Cloudflare Connect verified authenticated Workers account access.
+Worker: syspulse-ai-intelligence-r88
+Worker ID: 8cb93692f84d4a0c9a6c2c7592113378
+Version: 6915786f-db1e-4689-b3a6-3aa351ee7994 (1)
+Local worker.mjs and pre-upload server-side SHA-256: 68e2c36a6d2540258ec723ece82c442c83164823c0302e780ea5e3b4761beec5
+Version upload: success; source module accepted; compatibility_date 2026-12-03; SYSPULSE_MODE disabled; declared SQLite Quota export.
+Readback: version 1 present; deployed_on=null; subdomain.enabled=false; previews_enabled=false.
+Billing subscriptions read: HTTP 403 (permission billing:read absent). Free-plan status not independently established. No billing changes.
+Initial upload failed on future UTC compatibility date; corrected. Second upload failed because binding referenced unprovisioned namespace; first staged version omits binding. Namespace provisioning requires first deployment; no inference or live quota test performed. No secret transfer. Proposed URL is not live.

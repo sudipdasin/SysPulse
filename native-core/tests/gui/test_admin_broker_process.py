@@ -5,6 +5,14 @@ import os, socket, subprocess, sys
 from pathlib import Path
 helper = str(Path(sys.argv[1]).resolve())
 assert subprocess.run([helper],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,timeout=5).returncode == 2
+for kind in (socket.SOCK_DGRAM, socket.SOCK_SEQPACKET):
+    a,b=socket.socketpair(type=kind)
+    try:
+        with subprocess.Popen([helper],stdin=b,stdout=b,stderr=subprocess.DEVNULL) as proc:
+            assert proc.wait(timeout=5)==2
+    finally:
+        a.close();b.close()
+print('Non-stream administrator transports refused')
 
 def connect():
     a,b=socket.socketpair();a.settimeout(15)

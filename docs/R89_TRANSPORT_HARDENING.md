@@ -1,0 +1,18 @@
+# SysPulse R89 — Cloudflare recheck and native transport hardening
+
+Version `3.0.0~native.r89+preview1`; December 4, 2026 IST. Internal engineering candidate; not installation approval.
+
+## Live Cloudflare recheck
+Authenticated Cloudflare Connect API readback succeeded for existing Worker `syspulse-ai-intelligence-r88`. Staged version 1 `6915786f-db1e-4689-b3a6-3aa351ee7994` intact; `deployed_on` null, public and preview subdomains disabled. Subscriptions read returned 403, missing `billing:read` or `billing:write`; only read access is necessary. Secret-name listing succeeded and was empty. No account-level billing changes, new subscription, credential retrieval, deployments or public activation performed. Owner can confirm existing Workers Free plan via dashboard, or grant Billing Read; a protected owner-side secret input is required for Gemini. Do not reuse the old fresh-Worker deployment script against this existing Worker.
+
+## Actual native changes
+- The anonymous network transport no longer accepts arbitrary JSON bodies from callers; it constructs the request from the pinned model, fixed diagnostic statuses and bounded public-source excerpts. Unqualified BeaverNet cannot reach the transport. AI Horde model admission checks allowed characters and the previously selected Llama 3.2 Instruct family; no general paid model or arbitrary URL.
+- Strict Gemini envelope admission before network I/O: consent, seven enum states, exactly five vote slots, at least two valid responses, unique bounded numeric checks, no extra keys; independent strict JSON parsing and duplicate-key rejection.
+- Removed dead local AI HTTP endpoints and their execution wrapper. Some inactive legacy pure parsing/request-construction helpers remain solely for existing compatibility regression tests; no local inference route is invoked.
+- Fixed memfd descriptors to stay above standard file descriptors. Per-process 80-second per-provider cooldown (not a persistent/cross-process quota). No retries, credentials, raw local reports or executable AI instructions. Cloudflare runtime URL deliberately unset.
+- Reviewed source-intake inventory; no new intake ID promoted, original private scripts/logs not redistributed.
+
+## Evidence
+Strict C++ compilation with -Wall -Wextra -Wpedantic -Werror passed. 30,224 diagnostic assertions, 10/10 focused regression suites, full ordinary-account CTest: 83/90 passed, 7 skips, 0 failures. Four synthetic isolated root recovery fixtures passed, yielding 87 unique native passes of 90. Real EXT repair, GRUB EFI and UEFI boot still require a suitable environment. 11/11 Cloudflare gateway unit tests passed (real SQLite adapter, mocked cloud/provider, not a hosted test). Seven ABI checks GLIBC <= 2.38, static C++ runtime, offline DEB admission and 4/4 packaged X11 GUI interactions passed; six distinct workspaces visually reviewed. Disk/network counters unavailable in this container. Packaging metadata reflects focused tests performed before the subsequent full regression; this report and evidence record that later run. No real Mint desktop, PolicyKit session, signed successive update, live R89 AI workflow, or production release verified.
+
+DEB SHA-256 `e92e38c38d9343905f519af2804a6fd55725fae02da318e15b1e1763b1e50c89`. Existing R88 staged Worker source unchanged. R89 complete local development source archive provided, remote native reconciliation still pending. No GitHub Actions, CircleCI or paid changes activated. Acceptance hold remains until genuine signed in-app upgrades and actual Mint authorization tests pass together. AI Horde truncated and BeaverNet 429 remain unresolved from prior live tests; four services previously returned valid live responses, not four live R89 native paths.

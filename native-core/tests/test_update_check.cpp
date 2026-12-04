@@ -13,6 +13,7 @@ int main(int argc,char** argv){unsigned n=0;auto check=[&](bool b){++n;if(!b){st
  r=verifyNativeSnapshot(key,release,index,"3.0.0~alpha32",now);check(r.authenticated&&!r.newer&&r.reason.find("unsupported")!=std::string::npos);
  auto fixture=p.parent_path()/"signed-native";
  check(!verifyNativeSnapshot(fixture/"test-public.gpg",fixture/"InRelease",fixture/"Packages",version,now).authenticated);
+ check(!verifyNativeBootstrapSnapshot(key,release,index,version,now).newer);check(!verifyNativeBootstrapSnapshot(fixture/"test-public.gpg",fixture/"InRelease",fixture/"Packages","3.0.0~native.r13+preview1",now).authenticated);
  if(getuid()==0)check(checkNativeUpdate().find("ordinary desktop")!=std::string::npos);
  std::cout<<n<<" actual gpgv, signed index, identity, time and wrong-key checks passed\n";
 }

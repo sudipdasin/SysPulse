@@ -1,0 +1,12 @@
+# R38 — Administrator transport and executable trust hardening
+
+This is an internal native C++17 engineering checkpoint. Do not install it as a production release. The owner acceptance hold is unchanged.
+
+## Milestones
+- Socket framing uses nonblocking send/receive and one monotonic deadline for a complete result header and body. Authentication remains 90 seconds, idle broker request 300 seconds, frame send 30 seconds, action response 15 minutes. A failed receive never publishes a partial result; timeouts after dispatch retain the existing uncertain state and block automatic retry. A timeout does **not** cancel an already running privileged action, and the user must inspect system state. Closing the GUI may still wait for its worker until the deadline. The deadline is a maximum wait policy, not a guarantee that every OS operation completes within that interval.
+- Shared executable trust validation now checks each symlink hop, root ownership and absence of group/other write permissions on every directory and final file. Relative symlink traversal is validated, restricted initial `/usr/bin` or `/usr/sbin` basename only, final executable within `/usr`, bounded symlink/component traversal. Applied to existing ordinary maintenance command execution as well as the existing privileged, update, archive and SMART routes. This assumes the root filesystem and package manager are trusted; no claim of eliminating concurrent privileged package replacement races.
+- SMART live assessment treats configured standby/unsupported sentinel statuses 3 and 5 as unavailable, even if conflicting embedded JSON claims a health result. Offline legacy SMART parser is unchanged. No new privileged SMART route or hardware probing is introduced.
+- The GUI prioritizes uncertain administrator outcome messaging after specialized result handlers. No action replay or authorization scope expansion.
+
+## Validation targets
+Socketpair tests cover delayed header/body sharing a deadline, absent header, partial payload, no partial publication, backpressure, safe executable paths, malformed and truncated replies; native SMART tests cover conflicting sentinel evidence. Full strict ordinary-account build and packaged artifact tests are recorded in the engineering handover. Real desktop PolicyKit, signed production feed, physical SMART acquisition, full accessibility and migration acceptance remain pending.

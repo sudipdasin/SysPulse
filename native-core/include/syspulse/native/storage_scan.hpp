@@ -14,5 +14,6 @@ struct ScanLimits {unsigned entries{25000}, largest{20};std::chrono::millisecond
 // Read-only scan. Does not follow links, cross mount boundaries or modify files.
 StorageScan scanStorage(const std::string& root, const ScanLimits& limits, const std::atomic_bool& cancel);
 StorageScan scanAccountHome(const ScanLimits& limits,const std::atomic_bool& cancel);
+std::string protectedStorageReport(const StorageScan& scan);
 std::string storageReport(const StorageScan& scan);
 }

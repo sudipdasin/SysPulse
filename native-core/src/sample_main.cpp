@@ -13,7 +13,7 @@ int main(){using namespace syspulse::native;
     std::cout<<"Per-device rates (not summed; network identity best effort):\n";
     if(io)for(const auto& row:*io)std::cout<<(row.kind==DeviceKind::Disk?"Disk ":"Net ")<<row.name<<": "<<row.readBytesPerSecond/1024<<" / "<<row.writeBytesPerSecond/1024<<" KiB/s\n";
     if(!io||io->empty())std::cout<<"Unavailable\n";
-    if(devices.truncated||later.truncated)std::cout<<"Device inventory capped\n";
+    if(devices.truncated||later.truncated)std::cout<<"Device inventory incomplete or capped\n";
     print("Memory stall avg10",psi.memory?std::optional<double>(psi.memory->some.avg10):std::nullopt);
     print("I/O stall avg10",psi.io?std::optional<double>(psi.io->some.avg10):std::nullopt);
     return rates?0:1;

@@ -1,5 +1,3 @@
-> **Owner-confirmed Vercel usage — 2026-12-03:** The owner explicitly stated “vercel usage is fine, add to blueprint.” Vercel is approved for routine scoped development, isolated Linux builds, testing and source recovery across authorized projects. Treat the statement as current owner confirmation of acceptable routine usage, not a numerical quota reading or unlimited future capacity. The known billing endpoint HTTP 404 `costs_not_found` alone is not a reason to repeatedly stop work or ask the owner to reconfirm usage; use available plan/usage evidence and bounded jobs with existing free-only controls. Escalate only a concrete quota, cost, permission, scope or safety problem, or an inability to establish that a proposed job cannot incur charges. Preserve free-only operation, no paid upgrades/overages, project isolation, verified cleanup, and all existing acceptance gates. GitHub Actions, CircleCI and TinyFish remain disabled.
-
 # SysPulse native C++ modernization — R1, 2026-11-28
 
 ## Owner direction and boundaries
@@ -45,3 +43,20 @@ Every SysPulse application development milestone, GUI review and installer deliv
 - If the exact build cannot be rendered or captured, explicitly report the visual-evidence gate as blocked and do not claim GUI acceptance or substitute fabricated screenshots. Documentation-only changes need not trigger a new application build; the gate applies to application development and delivery milestones.
 
 GUI perfection remains the first development priority until the owner accepts it; retain the approved Precision, Observatory and Forge identity. This requirement applies to both Linux and future native Windows builds and survives future chat handoffs and repository checkpoints.
+
+## Mandatory backup and restore safety — 2026-12-03
+Integrate [R69 backup policy](NATIVE_R69_BACKUP_POLICY.md) as a mandatory pre-change gate for critical operations. Native backup and recovery must be independently verified; OS restore and user-data protection are distinct. Windows System Restore and full-device recovery require future independent implementations and qualification. No unsafe in-place filesystem repair without verified device-specific protection.
+
+R70 backup hardening: a covered mutation requires a durable pre-change snapshot record in addition to the fresh Timeshift provider snapshot. Preference-only restore requires reviewed manifest verification and a new app backup; see `docs/NATIVE_R70_DURABLE_BACKUP.md`. No claim of bare-metal or full OS recovery until real restore qualification.
+
+## R71 offline image archive
+See `NATIVE_R71_IMAGE_BACKUP.md`; preserve mandatory snapshot gates. Offline regular-image backup/restore is not full-disk disaster recovery.
+
+## R72 offline OS tree recovery
+See `NATIVE_R72_OFFLINE_TREE.md`. Keep root-only offline recovery outside the desktop broker. Neither file-level archives nor Timeshift alone establish whole-disk disaster recovery; physical imaging and boot qualification remain mandatory open gates.
+
+## R74 interrupted offline rollback
+See `NATIVE_R74_INTERRUPTED_ROLLBACK.md`; mandatory backup, independent digest, no-replay and private rescue boundaries remain binding.
+
+## R77 critical recovery evidence
+See `NATIVE_R77_CRITICAL_RECOVERY_EVIDENCE.md`. A command exit or operator acknowledgement alone cannot release a critical hold. Retain independent snapshot and package-health evidence gates and all existing owner acceptance holds.

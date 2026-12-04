@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <iosfwd>
+#include <functional>
 #include <optional>
 #include <string>
 namespace syspulse::native {
@@ -14,6 +16,10 @@ class BackupReview {
 public:
     BackupReview();~BackupReview();BackupReview(const BackupReview&)=delete;BackupReview& operator=(const BackupReview&)=delete;
     std::optional<CopyPlan> prepare(const std::string& source,const std::string& destination);
-    CopyOutcome apply();void cancel();
+    // Authenticated expected digest is checked before publication; private destination only.
+    std::optional<CopyPlan> prepareVerified(const std::string& source,const std::string& destination,const std::string& sha256);
+    std::optional<CopyPlan> prepareImage(const std::string& source,const std::string& destination,const std::string& sha256={});
+    CopyOutcome apply(const std::function<bool()>& cancelled={});void cancel();
 };
+int runImageBackup(const std::string&,const std::string&,const std::string&,bool,std::istream&,std::ostream&,const std::function<bool()>& cancelled={});
 }

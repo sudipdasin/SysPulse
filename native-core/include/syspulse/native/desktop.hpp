@@ -10,13 +10,20 @@ const std::array<DesktopTool,12>& desktopTools() noexcept;
 bool desktopAvailable(std::size_t index) noexcept;
 class DesktopLauncher {
     std::vector<int> children_;
+    int repairChild_{-1};
 public:
     DesktopLauncher();
     void reap() noexcept;
     bool launch(std::size_t index);
+    bool research();
+    bool launchRepairPass(bool graphics=false);
+    bool repairPassActive() const noexcept {return repairChild_>=0;}
 };
 std::string healthReport(const HealthEvidence&, const PressureEvidence&, const Inspection&);
-struct ReportOutcome {bool published{},durable{};std::string path,message;};
-// Explicit export only. No hostnames, process names, addresses or raw log lines.
+struct ReportOutcome {bool published{},durable{};std::string path,message;bool needsSharedConsent{};};
+// Explicit reports go to launch directory. Internal recovery receipts are protected account state.
+// Shared export is only for separately reviewed diagnostic reports.
 ReportOutcome exportHealthReport(const std::string& text);
+ReportOutcome savePrivateRepairReceipt(const std::string& text);
+ReportOutcome exportSharedHealthReport(const std::string& text);
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "syspulse/native/apt_plan.hpp"
+#include "syspulse/native/backup_policy.hpp"
+#include "syspulse/native/autonomous_repair.hpp"
 #include <array>
 #include <cerrno>
 #include <cstring>
@@ -32,9 +34,20 @@ std::optional<std::string> simulate(bool repair){
 }
 int main(int argc,char** argv){
     if(argc!=3||getuid()!=0||geteuid()!=0)return 2;
-    const std::string operation=argv[1],token=argv[2];if((operation!="upgrade"&&operation!="repair")||!syspulse::native::validPlanToken(token))return 2;
+    const std::string operation=argv[1],token=argv[2];const bool automatic=operation=="autonomous-repair";if((operation!="upgrade"&&operation!="repair"&&!automatic)||!syspulse::native::validPlanToken(token))return 2;
     struct stat st{};if(stat(apt,&st)||!S_ISREG(st.st_mode)||st.st_uid!=0||(st.st_mode&0022)||access(apt,X_OK))return 3;
-    const bool repair=operation=="repair";auto preview=simulate(repair);if(!preview||syspulse::native::aptPlanToken(operation,*preview)!=token){std::cerr<<"Package plan changed or cannot be verified. No changes made; run a fresh simulation.\n";return 4;}
+    const bool repair=operation=="repair"||automatic;
+    if(automatic&&!syspulse::native::autonomousStorageSafe())return 4;
+    auto preview=simulate(repair);auto plan=preview?syspulse::native::aptPlanToken(repair?"repair":"upgrade",*preview):std::nullopt;
+    if(automatic&&preview){auto bounded=syspulse::native::packageRecoveryPlan({0,false,*preview});if(!bounded||bounded->token!=token||!syspulse::native::autonomousStorageSafe())return 4;}
+    if(!preview||plan!=token){std::cerr<<"Package plan changed or cannot be verified. No changes made; run a fresh simulation.\n";return 4;}
+    syspulse::native::SystemSnapshotGuard snapshot;
+    if(!snapshot.create(operation)){std::cerr<<"Mandatory system restore point unavailable; no package changes.\n";return 4;}
+    auto fresh=simulate(repair);auto bounded=fresh&&automatic?syspulse::native::packageRecoveryPlan({0,false,*fresh}):std::nullopt;if(!fresh||syspulse::native::aptPlanToken(repair?"repair":"upgrade",*fresh)!=token||(automatic&&(!bounded||bounded->token!=token||!syspulse::native::autonomousStorageSafe()))){std::cerr<<"Package state changed after backup; review again.\n";return 4;}
+    std::cout<<snapshot.receipt<<"\n";
     std::cout<<"Reviewed simulation matches. APT will acquire its own transaction locks; no package removals allowed.\n"<<std::flush;
-    execute(repair,false);return 127;
+    if(!snapshot.beginMutation()){std::cerr<<"Cannot persist critical mutation intent; no changes.\n";return 4;}
+    auto child=fork();if(child<0)return 5;if(child==0)execute(repair,false);int status{};pid_t waited;do{waited=waitpid(child,&status,0);}while(waited<0&&errno==EINTR);
+    const int result=waited==child&&WIFEXITED(status)?WEXITSTATUS(status):5;
+    if(!snapshot.finishMutation(result==0)){std::cerr<<"Critical recovery hold retained; inspect --critical-recovery-status.\n";return result?result:5;}return result;
 }

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -35,7 +36,7 @@ def digest(path):
 def run(*args):
     return subprocess.check_output(args,timeout=90,env={**os.environ,'LC_ALL':'C'})
 
-def build(packages, output, fingerprint, gnupg_home, *, verification_key=OWNER_KEY, expected_pin=OWNER_PIN):
+def build(packages, output, fingerprint, gnupg_home, inspector, *, verification_key=OWNER_KEY, expected_pin=OWNER_PIN):
     # The keyword-only overrides are used only in isolated tests, never exposed by CLI.
     require(os.getuid()!=0 and os.getuid()==os.geteuid(),'run as an ordinary release operator')
     require(re.fullmatch(r'[0-9A-F]{40}',fingerprint),'full uppercase signing fingerprint required')
@@ -44,6 +45,13 @@ def build(packages, output, fingerprint, gnupg_home, *, verification_key=OWNER_K
     require(parent.is_dir() and parent.stat().st_uid==os.getuid() and not parent.stat().st_mode&0o022,'trusted operator-owned output parent required')
     require(not os.path.lexists(output),'new output directory required')
     require(key.is_file() and not key.is_symlink() and 0<key.stat().st_size<=65536 and digest(key)==expected_pin,'pinned public key mismatch')
+    home=Path(gnupg_home).absolute()
+    home_stat=home.lstat()
+    require(stat.S_ISDIR(home_stat.st_mode) and home_stat.st_uid==os.getuid() and not home_stat.st_mode&0o077,'private operator-owned GPG home required')
+    inspector=Path(inspector).absolute()
+    require(inspector.is_file() and not inspector.is_symlink(),'independently trusted source-built inspector required')
+    mode=inspector.stat()
+    require(mode.st_uid in (0,os.getuid()) and not mode.st_mode&0o022 and stat.S_ISREG(mode.st_mode) and os.access(inspector,os.X_OK),'unsafe inspector executable')
     checked=[];seen=set()
     for version,expected,source in packages:
         order=version_key(version);require(order not in seen,'duplicate native version');seen.add(order)
@@ -52,6 +60,21 @@ def build(packages, output, fingerprint, gnupg_home, *, verification_key=OWNER_K
         checked.append((order,version,expected,source))
     with tempfile.TemporaryDirectory(prefix='.native-sign-',dir=parent) as tmp:
         work=Path(tmp);root=work/'snapshot';root.mkdir();(root/'pool').mkdir();entries=[]
+        # Authenticate the signing identity BEFORE invoking the private signing key.
+        # Keep the independently pinned public bytes in a private verification home.
+        verifyhome=work/'verify';verifyhome.mkdir(mode=0o700);anchor=verifyhome/'pinned.gpg';shutil.copyfile(key,anchor)
+        require(digest(anchor)==expected_pin,'verification anchor changed')
+        records=run('/usr/bin/gpg','--homedir',str(verifyhome),'--batch','--no-options','--with-colons','--show-keys',str(anchor)).decode('ascii',errors='replace').splitlines()
+        primary=0;eligible=set();pending=False
+        for row in records:
+            f=row.split(':')
+            if f[0] in ('pub','sub'):
+                primary+=f[0]=='pub'
+                pending=len(f)>11 and 's' in f[11] and f[1] not in ('r','e','d','i')
+            elif f[0]=='fpr':
+                if pending and len(f)>9:eligible.add(f[9])
+                pending=False
+        require(primary==1 and fingerprint in eligible,'signing fingerprint is not an eligible signing key in the pinned public anchor')
         for _,version,expected,source in sorted(checked):
             rel=f'pool/{version}.deb';target=root/rel
             # Read at most the client limit, even if source changes while copying.
@@ -65,15 +88,18 @@ def build(packages, output, fingerprint, gnupg_home, *, verification_key=OWNER_K
             require(0<size<=MAX_BYTES and digest(target)==expected,'package digest or size mismatch')
             for field,value in [('Package','syspulse-native-preview'),('Version',version),('Architecture','amd64')]:
                 require(run('/usr/bin/dpkg-deb','--field',str(target),field).decode().strip()==value,'wrong package '+field)
+            # Use the same native payload gate as the updater, before any signature.
+            # Never run an executable extracted from the candidate package.
+            validation=subprocess.run([str(inspector),'--verify-native-package',str(target),version,expected],timeout=90,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={**os.environ,'LC_ALL':'C'})
+            require(validation.returncode==0,'native package admission failed: '+validation.stderr.decode(errors='replace')[:512])
             entries.append(f'Package: syspulse-native-preview\nVersion: {version}\nArchitecture: amd64\nFilename: {rel}\nSize: {size}\nSHA256: {expected}\n')
         index=root/'Packages';index.write_text('\n'.join(entries),encoding='ascii')
         now=datetime.now(timezone.utc).replace(microsecond=0)
         release=root/'Release';release.write_text('Origin: SysPulse Community\nLabel: SysPulse\nSuite: native\nArchitectures: amd64\nDate: '+format_datetime(now,usegmt=True)+'\nValid-Until: '+format_datetime(now+timedelta(days=7),usegmt=True)+'\nSHA256:\n '+digest(index)+' '+str(index.stat().st_size)+' Packages\n',encoding='ascii')
-        signer=['/usr/bin/gpg','--homedir',str(Path(gnupg_home).absolute()),'--batch','--no-tty','--local-user',fingerprint+'!','--digest-algo','SHA256']
+        signer=['/usr/bin/gpg','--homedir',str(home),'--batch','--no-tty','--local-user',fingerprint+'!','--digest-algo','SHA256']
         run(*signer,'--output',str(root/'InRelease'),'--clearsign',str(release))
         run(*signer,'--output',str(root/'Release.gpg'),'--detach-sign',str(release))
         # Independent verification against the shipped public anchor, not keyring trust.
-        verifyhome=work/'verify';verifyhome.mkdir(mode=0o700);anchor=verifyhome/'pinned.gpg';shutil.copyfile(key,anchor)
         require(digest(anchor)==expected_pin,'verification anchor changed')
         verifier=['/usr/bin/gpgv','--homedir',str(verifyhome),'--keyring',str(anchor)]
         run(*verifier,'--output',str(work/'verified-release'),str(root/'InRelease'))
@@ -91,8 +117,9 @@ def main():
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--fingerprint',required=True)
     parser.add_argument('--gnupg-home',required=True,type=Path)
+    parser.add_argument('--inspector',required=True,type=Path,help='Independently trusted source-built syspulse-inspect; never extracted from an untrusted package')
     args=parser.parse_args()
-    try: print(build(args.package,args.output,args.fingerprint,args.gnupg_home))
+    try: print(build(args.package,args.output,args.fingerprint,args.gnupg_home,args.inspector))
     except (OSError,ValueError,subprocess.SubprocessError) as exc:parser.exit(1,f'Native snapshot rejected: {exc}\n')
 
 if __name__=='__main__':main()

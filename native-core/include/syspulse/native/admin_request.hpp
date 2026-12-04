@@ -6,7 +6,7 @@
 namespace syspulse::native {
 // Stable wire names, never raw shell, executable, numeric enum, or argv input.
 struct AdminRoute { std::string_view id; Operation operation; bool argument; };
-inline constexpr std::array<AdminRoute,18> adminRoutes{{
+inline constexpr std::array<AdminRoute,27> adminRoutes{{
  {"apt-preview-clean",Operation::PreviewClean,false},{"apt-refresh",Operation::Refresh,false},
  {"apt-clean",Operation::Clean,false},{"apt-check",Operation::CheckPackages,false},
  {"dpkg-configure",Operation::ConfigurePackages,false},{"apt-preview-upgrade",Operation::PreviewUpgrade,false},
@@ -15,7 +15,7 @@ inline constexpr std::array<AdminRoute,18> adminRoutes{{
  {"trim-root",Operation::TrimRoot,false},{"compression-enable",Operation::EnableCompression,false},
  {"compression-disable",Operation::DisableCompression,false},{"service-start",Operation::StartSystemService,true},
  {"service-stop",Operation::StopSystemService,true},{"service-restart",Operation::RestartSystemService,true},
- {"firewall-status",Operation::FirewallStatus,false},{"native-update-install",Operation::InstallNativeUpdate,true}
+ {"firewall-status",Operation::FirewallStatus,false},{"native-update-install",Operation::InstallNativeUpdate,true},{"protected-root-scan",Operation::ProtectedRootScan,false},{"trim-timer-enable",Operation::TrimTimerEnable,false},{"trim-timer-disable",Operation::TrimTimerDisable,false},{"recover-stock-service",Operation::RecoverStockSystemService,true},{"apt-autonomous-repair",Operation::ApplyAutonomousPackageRepair,true},{"recover-dns-cache",Operation::RecoverDnsCache,true},{"recover-usb-power",Operation::RecoverUsbPower,true},{"system-snapshot-create",Operation::CreateSystemSnapshot,false},{"apt-recovery-health",Operation::VerifyPackageRecovery,false}
 }};
 struct AdminRequest { Operation operation; std::string argument; };
 // Parses one complete frame without its terminating newline. No execution.

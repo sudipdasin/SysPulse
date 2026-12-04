@@ -7,5 +7,6 @@ struct DeviceCounter { DeviceKind kind; std::string name, identity; std::uint64_
 struct DeviceSample { Sample::Clock::time_point time; std::vector<DeviceCounter> counters; bool truncated{}; };
 struct DeviceRate { DeviceKind kind; std::string name; double readBytesPerSecond{}, writeBytesPerSecond{}; };
 DeviceSample captureDevices();
+namespace detail { DeviceSample captureDevicesAt(const std::string& blockRoot,const std::string& networkRoot); }
 std::optional<std::vector<DeviceRate>> deviceRates(const DeviceSample& before,const DeviceSample& after);
 }

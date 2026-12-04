@@ -34,3 +34,7 @@ Optional signed update checks contact the selected official repository; no diagn
 
 ## Session administrator authorization
 Optional per-process maintenance authorization uses the desktop's PolicyKit dialog. SysPulse never reads, stores, logs or transmits the password. The private helper accepts only seven fixed catalog actions. Closing the app or locking revokes the connection; an already authorized operation may finish. External tools and other privilege paths remain independently authorized.
+
+## R96 optional online diagnostics
+
+With explicit online consent, fixed seven-category status indicators and bounded advisory check IDs can be sent to approved external AI services, including the project-managed Cloudflare Workers AI Llama and Gemini gateway. Public research excerpts remain separate from model requests. No raw system logs or arbitrary user prompts are transmitted by this path. Network providers may observe and retain connection or request metadata; this is not an anonymity guarantee. Cloudflare gateway credentials remain server-side. Local diagnosis remains available without online consent or quota. Online advice cannot authorize repair or override a local safety hold.

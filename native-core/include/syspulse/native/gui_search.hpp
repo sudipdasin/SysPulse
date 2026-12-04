@@ -8,8 +8,8 @@
 #include <vector>
 namespace syspulse::native {
 // Navigation only: never execute an action or bypass a review/privilege gate.
-inline constexpr std::array<std::string_view,10> guiSearchAliases{{
- "home dashboard health summary", "cpu ram memory swap zram disk throughput network rates graphs cores", "process processes pid task explorer applications terminate", "disk storage filesystem partition smart cleanup cache files", "autostart login startup applications", "systemd daemon service package software apt update upgrade", "diagnostics maintenance optimize repair memory tools", "wifi ethernet battery power network connection", "backup restore recovery copy", "desktop xfce input keyboard touchpad report export"
+inline constexpr std::array<std::string_view,11> guiSearchAliases{{
+ "home dashboard health summary", "cpu ram memory swap zram disk throughput network rates graphs cores", "process processes pid task explorer applications terminate", "disk storage filesystem partition smart cleanup cache files", "autostart login startup applications", "systemd daemon service package software apt update upgrade", "diagnostics maintenance optimize repair memory tools", "wifi ethernet battery power network connection", "backup restore recovery copy", "desktop xfce input keyboard touchpad report export updates", "ai diagnosis ollama advisory full recovery"
 }};
 inline std::string guiSearchNormalize(std::string_view raw) {
     std::string out; out.reserve(128);

@@ -1,9 +1,13 @@
 [Desktop Entry]
 Type=Application
-Name=SysPulse Native Maintenance Preview
-Comment=Native monitoring and reviewed maintenance actions
+Name=SysPulse (Native Preview)
+GenericName=Linux System Tools
+Comment=Native C++ administration preview; separate from legacy SysPulse
 Exec=syspulse-native-preview
+TryExec=syspulse-native-preview
 Icon=syspulse-native-preview
+StartupWMClass=SysPulseNative
 Terminal=false
-Categories=System;Monitor;
+Categories=System;Monitor;Settings;
+Keywords=system;performance;CPU;memory;disk;network;startup;services;XFCE;
 StartupNotify=false

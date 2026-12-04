@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "syspulse/native/whole_system.hpp"
+#include "syspulse/native/intelligent_diagnosis.hpp"
+#include <sstream>
+#include <iostream>
+#include <stdexcept>
+using namespace syspulse::native;
+int main(){unsigned n=0;auto check=[&](bool ok){++n;if(!ok)throw std::runtime_error("assertion "+std::to_string(n));};
+auto e=parseInputInventory("N: Name=secret keyboard\nH: Handlers=sysrq kbd event2 leds\nH: Handlers=mouse0 event5\nH: Handlers=kbd mouse1 event6\nH: Handlers=kbd\nH: Handlers=kbdish mouseX eventX\n");check(e.keyboards==2&&e.pointers==2&&e.events==3&&!e.partial);check(parseInputInventory(std::string(65537,'a')).partial);check(parseInputInventory(std::string("x\0y",3)).partial);
+for(unsigned b=0;b<256;++b){const char* hex="0123456789abcdef";std::string raw="0x000000\n";raw[2]=hex[b>>4];raw[3]=hex[b&15];auto kind=repairDriverClass(raw);check(kind&&*kind==(b==1?0u:b==2?1u:b==3?2u:b==4?3u:b==9?5u:6u));}
+check(repairDriverClass("0x0c0300\n")==4);for(auto bad:{"", "0x12345", "0x01234567", "0x0g1234", "0x012345\nextra"})check(!repairDriverClass(bad));
+SystemCoverageEvidence a;auto r=systemCoverageReport(a);check(r.find("UNKNOWN - no autonomous writes")!=r.npos);check(r.find("NO FLAG IN SAMPLE")==r.npos);a.storageHold=true;a.failedSystemUnits=true;a.packageProblems=false;a.inputKeyboards=1;r=systemCoverageReport(a);check(r.find("HOLD")!=r.npos&&r.find("System services: REVIEW")!=r.npos&&r.find("Packages: NO FLAG IN SAMPLE")!=r.npos&&r.find("Keyboard handler rows 1")!=r.npos);
+for(int mode=0;mode<9;++mode){int reads=0,apply=0,restore=0,keep=0;std::string input=mode==0?"NO\n":mode==1?"APPLY\nFAILED\n":mode==2?"APPLY\nKEEP\n":mode==3?"APPLY\n":mode==4?"APPLY\nFAILED\n":mode==5?"APPLY\nFAILED\n":mode==6?"APPLY\nFAILED\n":mode==7?"APPLY\nFAILED\n":"APPLY\nFAILED\n";std::istringstream in(input);std::ostringstream out;auto rc=runGuardedTrial(in,out,{[&]{++reads;return mode!=4&&!(mode==5&&reads==2)&&!(mode==6&&reads==3);},[&]{++apply;return mode!=7;},[&]{++restore;return mode!=8;},[&]{++keep;return true;}});check(apply==(mode==0||mode==4||mode==5?0:1));check(restore==(mode==1||mode==8?1:0));check(keep==(mode==2?1:0));check(rc==(mode==1?3:mode==2?0:1));}
+for(const auto& input:{std::string("APPLY\0evil\n",11),std::string(100,'A')+"\n",std::string("APPLY")}){int writes=0;std::istringstream in(input);std::ostringstream out;check(runGuardedTrial(in,out,{[]{return true;},[&]{++writes;return true;},[]{return true;},[]{return true;}})==1);check(writes==0);}
+for(int i=0;i<2000;++i){SystemCoverageEvidence x;x.storageHold=(i%2==0);x.rootSpaceLow=(i%3==0);x.storageIo=(i%5==0);x.oom=(i%7==0);auto text=systemCoverageReport(x);check((text.find("HOLD - protect data")!=text.npos)==x.storageHold);check(text.find("AI output is evidence only")!=text.npos);}
+for(unsigned i=0;i<3;++i){auto p=parseKeyboardRecovery("SPRK1 "+std::to_string(i)+" 1 0\n");check(p&&p->slot==i&&p->before&&!p->after);}auto graphics=parseKeyboardRecovery("SPRG1 0 1 0\n");check(graphics&&graphics->slot==3&&graphics->before&&!graphics->after);check(keyboardRepairReview(*graphics).find("compositor")!=std::string::npos);check(keyboardRepairReview({3,false,true}).find("disabled -> enabled")!=std::string::npos);check(keyboardRepairReview({4,true,false}).find("Invalid")!=std::string::npos);for(auto bad:{"SPRG1 1 1 0\n","SPRG1 0 0 1\n","SPRG1 0 1 0","SPRK1 3 1 0\n","SPRK1 0 0 1\n","SPRK1 0 1 0","SPRK1 0 1 0\nextra"})check(!parseKeyboardRecovery(bad));
+std::cout<<n<<" whole-system and guarded repair assertions passed\n";}

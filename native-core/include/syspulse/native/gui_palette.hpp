@@ -4,7 +4,7 @@
 namespace syspulse::native {
 struct PaletteLayout {
     GuiRect panel{}, field{};
-    int rowTop{}, rowHeight{34};
+    int rowTop{}, rowHeight{32};
     explicit PaletteLayout(int width,int height) noexcept {
         if(width<700||height<620)return;
         const int w=std::min(width-48,600),h=500;
