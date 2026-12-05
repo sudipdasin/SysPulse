@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Isolated managed rclone enrollment. No unencrypted configuration is written.
+bool validCloudAdapterAction(std::string_view a){return a=="status"||a=="update"||a=="rollback"||a=="enable"||a=="disable";}
+int manageCloudAdapter(const std::string& action,std::istream& in,std::ostream& out,const std::function<bool()>& stop){
+#if defined(__linux__) && !defined(SYSPULSE_CLOUD_TEST_TRANSPORT)
+    if(!ordinary()||(!validCloudAdapterAction(action)&&action!="daily")||(stop&&stop()))return 4;
+    if(action!="status"&&action!="daily"){out<<"Manage the user-owned rclone adapter ("<<action<<"). Verified upstream update and rollback never change system packages or provider credentials. Daily updates run local synthetic tests; live provider compatibility is not guaranteed. Type MANAGE ADAPTER\n"<<std::flush;std::string yes;if(!std::getline(in,yes)||yes!="MANAGE ADAPTER")return 2;}
+    std::string result;auto collect=[&](const unsigned char* p,std::size_t n){if(n>8192-result.size())return false;result.append(reinterpret_cast<const char*>(p),n);return true;};
+    const auto ok=rclone({"--syspulse-adapter",action},collect,stop);out<<result;if(!ok)out<<"Adapter action refused or incomplete. Existing credentials and backups unchanged.\n";return ok?0:4;
+#else
+    (void)action;(void)in;(void)stop;out<<"Managed adapter maintenance unavailable in this build.\n";return 4;
+#endif
+}
 bool validManagedProvider(std::string_view p){return p=="drive"||p=="onedrive"||p=="box"||p=="pcloud";}
 std::string managedCloudConfig(const std::string& remote){
 #if defined(__linux__)
@@ -66,11 +77,14 @@ int runManagedCloudProbe(const std::string& config,const std::string& remote,con
 }
 int enrollManagedCloud(const std::string& provider,std::istream& in,std::ostream& out,const std::function<bool()>& stop){
 #if defined(__linux__) && defined(SYSPULSE_DIRECT_OAUTH) && !defined(SYSPULSE_OAUTH_VIRTUAL_TEST)
-    if(!ordinary()||!validManagedProvider(provider)||!trusted("/usr/bin/rclone")||!trusted("/usr/bin/secret-tool")||!trusted("/usr/bin/xdg-open")){out<<"Managed enrollment requires an ordinary desktop session and the packaged cloud dependencies.\n";return 4;}
+    if(!ordinary()||!validManagedProvider(provider)||!cloudAdapterAvailable()||!trusted("/usr/bin/secret-tool")||!trusted("/usr/bin/xdg-open")){out<<"Managed enrollment requires an ordinary desktop session and the packaged cloud dependencies.\n";return 4;}
     const char* home=std::getenv("HOME");if(!home)return 4;const auto root=std::string(home)+"/.syspulse-managed-cloud";
     auto rp=parent(root);struct stat hs{};if(!rp||fstat(rp->dir.n,&hs)||hs.st_uid!=getuid()||(hs.st_mode&0022))return 4;
-    out<<"Connect "<<provider<<" using its browser consent screen. SysPulse creates a separate encrypted account configuration and random keyring password. Provider permissions appear in your browser. No existing account configuration is changed. One tiny synthetic encrypted test object will be uploaded and retained; no personal files are selected. Type CONNECT PROVIDER\n"<<std::flush;
+    out<<"Connect "<<provider<<" using its browser consent screen. SysPulse creates a separate encrypted account configuration and random keyring password. Provider permissions appear in your browser. No existing account configuration is changed. SysPulse will bootstrap its signed upstream adapter, and enable daily verified updates if supported. One tiny synthetic encrypted test object will be uploaded and retained; no personal files are selected. Type CONNECT PROVIDER\n"<<std::flush;
     std::string yes;if(!std::getline(in,yes)||yes!="CONNECT PROVIDER"||(stop&&stop()))return 2;
+    std::string adapterResult;auto adapterCollect=[&](const unsigned char* p,std::size_t n){if(n>8192-adapterResult.size())return false;adapterResult.append(reinterpret_cast<const char*>(p),n);return true;};
+    const bool prepared=rclone({"--syspulse-adapter","prepare"},adapterCollect,stop);out<<adapterResult;
+    if(!prepared){out<<"Verified adapter bootstrap refused. No provider credentials created.\n";return 4;}
     if(mkdirat(rp->dir.n,rp->leaf.c_str(),0700)&&errno!=EEXIST)return 4;
     Fd dir(openat(rp->dir.n,rp->leaf.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));if(dir.n<0||!privateDir(dir.n))return 4;
     auto id=randomHex(16);SecretText password{randomHex(32)};if(!profileId(id)||password.s.size()!=64)return 4;
@@ -84,7 +98,7 @@ int enrollManagedCloud(const std::string& provider,std::istream& in,std::ostream
     if(stop&&stop())return 2;
     std::vector<std::string> args{"config","create",id,provider,"config_is_local","true"};
     if(provider=="drive")args.insert(args.end(),{"scope","drive.file"});
-    const std::vector<std::string> opts{"--config",config,"--ask-password=false","--password-command","/usr/bin/secret-tool lookup application syspulse-cloud profile "+id,"--retries","1","--low-level-retries","1","--contimeout","15s","--timeout","60s"};
+    const std::vector<std::string> opts{"--auto-confirm","--config",config,"--ask-password=false","--password-command","/usr/bin/secret-tool lookup application syspulse-cloud profile "+id,"--retries","1","--low-level-retries","1","--contimeout","15s","--timeout","60s"};
     args.insert(args.end(),opts.begin(),opts.end());
     out<<"Complete provider sign-in in the browser. Only encrypted account configuration is retained.\n"<<std::flush;
     auto discard=[](const unsigned char*,std::size_t){return true;};
@@ -93,7 +107,8 @@ int enrollManagedCloud(const std::string& provider,std::istream& in,std::ostream
     if(runCloudAccountCheck(config,remote,approval,privateResult,stop)!=0){out<<"Provider connected but account/quota preflight did not pass; do not use this account for backup yet. Private staging retained.\n";return 4;}
     if(runManagedCloudProbe(config,remote,root+"/"+id+"/qualification",out,stop)!=0){out<<"Synthetic qualification failed. No managed account activated. Private recovery evidence retained.\n";return 4;}
     Parent marker{Fd(dup(account.n)),"qualified"};if(!newText(marker,"SPMANAGED1\n"+provider+"\n"+id+"\n"))return 4;
-    out<<"Managed account enrolled and qualified. Use config: auto\nRemote: "<<remote<<"\n";return 0;
+    out<<"Managed account enrolled and qualified. Use config: auto\nRemote: "<<remote<<"\n";
+    adapterResult.clear();const bool automatic=rclone({"--syspulse-adapter","enable"},adapterCollect,stop);out<<adapterResult;if(!automatic)out<<"Daily adapter maintenance is not active; use adapter maintenance to retry.\n";return 0;
 #else
     (void)provider;(void)in;(void)stop;out<<"Managed provider enrollment unavailable in this build.\n";return 4;
 #endif

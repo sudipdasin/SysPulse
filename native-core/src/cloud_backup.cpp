@@ -277,20 +277,34 @@ bool trusted(const char* path){
 #endif
 }
 using Receive=std::function<bool(const unsigned char*,std::size_t)>;
+bool cloudAdapterAvailable(){
+#ifdef SYSPULSE_CLOUD_TEST_TRANSPORT
+    return trusted("/usr/bin/rclone");
+#else
+    return ordinary()&&trusted("/usr/bin/bash");
+#endif
+}
+#if !defined(SYSPULSE_CLOUD_TEST_TRANSPORT)
+constexpr const char* cloudAdapterScript=
+#include "cloud_adapter_script.inc"
+;
+#endif
 // Child receives no inherited RCLONE_* variables, proxy settings, or credentials. stdout is bounded by caller; stderr never exported.
 bool rclone(std::vector<std::string> args,const Receive& receive,const std::function<bool()>& stop,bool browser=false){
-    if(!trusted("/usr/bin/rclone")||!trusted("/usr/bin/secret-tool")||(stop&&stop()))return false;
+    if(!cloudAdapterAvailable()||(stop&&stop()))return false;
 #ifdef SYSPULSE_CLOUD_TEST_TRANSPORT
     (void)browser;return fixtureCloudTransport(args,receive,stop);
 #else
-    std::vector<char*> argv{const_cast<char*>("/usr/bin/rclone")};for(auto& x:args)argv.push_back(x.data());argv.push_back(nullptr);
+    const bool maintenance=!args.empty()&&args.front()=="--syspulse-adapter";
+    if(maintenance){if(args.size()!=2)return false;args.erase(args.begin());}else {if(!trusted("/usr/bin/secret-tool"))return false;args.insert(args.begin(),"exec");}
+    std::vector<char*> argv{const_cast<char*>("/usr/bin/bash"),const_cast<char*>("--noprofile"),const_cast<char*>("--norc"),const_cast<char*>("-c"),const_cast<char*>(cloudAdapterScript),const_cast<char*>("syspulse-cloud-adapter")};for(auto& x:args)argv.push_back(x.data());argv.push_back(nullptr);
     std::vector<std::string> vars{"PATH=/usr/bin:/bin","LC_ALL=C"};for(const char* n:{"HOME","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS"})if(auto* v=std::getenv(n))vars.emplace_back(std::string(n)+"="+v);
     if(browser)for(const char* n:{"DISPLAY","WAYLAND_DISPLAY","XAUTHORITY","XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE"})if(auto* v=std::getenv(n))vars.emplace_back(std::string(n)+"="+v);
     std::vector<char*> env;for(auto& v:vars)env.push_back(v.data());env.push_back(nullptr);
     int pipes[2];if(pipe2(pipes,O_CLOEXEC))return false;Fd rd(pipes[0]),wr(pipes[1]);if(rd.n<3||wr.n<3)return false;auto flags=fcntl(rd.n,F_GETFL);if(flags<0||fcntl(rd.n,F_SETFL,flags|O_NONBLOCK))return false;
     posix_spawn_file_actions_t fa;posix_spawnattr_t attr;if(posix_spawn_file_actions_init(&fa))return false;if(posix_spawnattr_init(&attr)){posix_spawn_file_actions_destroy(&fa);return false;}
     int rc=posix_spawn_file_actions_addopen(&fa,0,"/dev/null",O_RDONLY,0);if(!rc)rc=posix_spawn_file_actions_adddup2(&fa,wr.n,1);if(!rc)rc=posix_spawn_file_actions_addopen(&fa,2,"/dev/null",O_WRONLY,0);if(!rc)rc=posix_spawn_file_actions_addclosefrom_np(&fa,3);if(!rc)rc=posix_spawnattr_setflags(&attr,POSIX_SPAWN_SETPGROUP);if(!rc)rc=posix_spawnattr_setpgroup(&attr,0);
-    pid_t pid=-1;if(!rc)rc=posix_spawn(&pid,"/usr/bin/rclone",&fa,&attr,argv.data(),env.data());posix_spawn_file_actions_destroy(&fa);posix_spawnattr_destroy(&attr);wr=Fd{};if(rc)return false;
+    pid_t pid=-1;if(!rc)rc=posix_spawn(&pid,"/usr/bin/bash",&fa,&attr,argv.data(),env.data());posix_spawn_file_actions_destroy(&fa);posix_spawnattr_destroy(&attr);wr=Fd{};if(rc)return false;
     bool ok=true,eof=false,exited=false;int status=0;auto deadline=std::chrono::steady_clock::now()+std::chrono::minutes(15);std::array<unsigned char,65536> b{};
     while(!exited||!eof){if((stop&&stop())||std::chrono::steady_clock::now()>=deadline){ok=false;break;}if(!eof){pollfd p{rd.n,POLLIN|POLLHUP,0};int r=poll(&p,1,100);if(r<0&&errno!=EINTR){ok=false;break;}if(r>0){auto n=read(rd.n,b.data(),b.size());if(n==0)eof=true;else if(n>0){const bool accepted=receive(b.data(),static_cast<std::size_t>(n));if(browser)OPENSSL_cleanse(b.data(),static_cast<std::size_t>(n));if(!accepted){ok=false;break;}}else if(errno!=EINTR&&errno!=EAGAIN){ok=false;break;}}}else std::this_thread::sleep_for(std::chrono::milliseconds(20));if(!exited){auto w=waitpid(pid,&status,WNOHANG);if(w==pid)exited=true;else if(w<0&&errno!=EINTR){ok=false;break;}}}
     if(!ok){kill(-pid,SIGKILL);if(!exited)while(waitpid(pid,&status,0)<0&&errno==EINTR){}return false;}return exited&&WIFEXITED(status)&&WEXITSTATUS(status)==0;
@@ -363,7 +377,7 @@ bool cloudRemoteProvider(std::string_view data,std::string_view alias){
 int runCloudAccountCheck(const std::string& config,const std::string& remote,std::istream& in,std::ostream& out,const std::function<bool()>& cancelled){
     if(config=="auto")return runCloudAccountCheck(managedCloudConfig(remote),remote,in,out,cancelled);
 #if defined(__linux__)
-    if(!ordinary()||!validCloudRemote(remote)||!trusted("/usr/bin/rclone")||!trusted("/usr/bin/secret-tool")||!configPrivate(config)){out<<"Account check requires trusted rclone, Secret Service, private encrypted configuration and named folder.\n";return 4;}
+    if(!ordinary()||!validCloudRemote(remote)||!cloudAdapterAvailable()||!trusted("/usr/bin/secret-tool")||!configPrivate(config)){out<<"Account check requires a qualified managed adapter or distro rclone, Secret Service, private encrypted configuration and named folder.\n";return 4;}
     const auto alias=remote.substr(0,remote.find(':'));out<<"Check the explicitly configured account type and current free quota; provider may refresh authorization. No backup is uploaded. Type CHECK ACCOUNT\n"<<std::flush;std::string answer;if(!std::getline(in,answer)||answer!="CHECK ACCOUNT"||(cancelled&&cancelled()))return 2;
     const std::vector<std::string> base{"--config",config,"--ask-password=false","--password-command","/usr/bin/secret-tool lookup application syspulse-cloud profile "+alias,"--retries","1","--low-level-retries","2","--contimeout","15s","--timeout","60s","--transfers","1","--checkers","1"};
     std::string data;auto collect=[&](const unsigned char* p,std::size_t n){if(n>65536-data.size())return false;data.append(reinterpret_cast<const char*>(p),n);return true;};auto call=[&](std::vector<std::string> a){if(!configPrivate(config))return false;a.insert(a.end(),base.begin(),base.end());return rclone(std::move(a),collect,cancelled);};
@@ -377,7 +391,7 @@ int runCloudAccountCheck(const std::string& config,const std::string& remote,std
 static int runCloudTransferPinned(bool upload,const std::string& file,const std::string& key,const std::string& config,const std::string& remote,const std::string& expected,std::istream& in,std::ostream& out,const std::function<bool()>& cancelled,const std::string& pinnedConfig,const std::string& pinnedArchive,const std::string& pinnedKey,const std::string& fixedObject){
 #if defined(__linux__)
     auto refuse=[&]{out<<"Cloud transfer not verified. Keep local backup; any remote partial object must be reviewed, never automatically deleted.\n";return 4;};
-    if(!ordinary()||!validCloudRemote(remote)||(upload?!expected.empty():!validHash(expected))||!trusted("/usr/bin/rclone")||!trusted("/usr/bin/secret-tool")||!configPrivate(config)){out<<"Requires distro-owned rclone and secret-tool, a private encrypted configuration and a named destination. No connection attempted.\n";return 4;}
+    if(!ordinary()||!validCloudRemote(remote)||(upload?!expected.empty():!validHash(expected))||!cloudAdapterAvailable()||!trusted("/usr/bin/secret-tool")||!configPrivate(config)){out<<"Requires a qualified managed adapter or distro rclone and secret-tool, a private encrypted configuration and a named destination. No connection attempted.\n";return 4;}
     if(!pinnedConfig.empty()&&configDigest(config)!=pinnedConfig)return refuse();
     auto kp=parent(key),fp=parent(file);if(!kp||!fp||!privateDir(kp->dir.n)||!privateDir(fp->dir.n))return refuse();struct stat ks{},ss{};Key secret;auto kf=input(*kp,ks,32);if(kf.n<0||(ks.st_mode&0777)!=0600||ks.st_size!=32||!readAll(kf.n,secret.bytes.data(),32)||!atEnd(kf.n))return refuse();
     if(!pinnedKey.empty()&&digestFile(kf.n,32)!=pinnedKey)return refuse();
@@ -699,7 +713,7 @@ int verifyCloudSchedule(const std::string& path,std::istream& in,std::ostream& o
     (void)path;(void)in;(void)out;(void)stop;return 4;
 #endif
 }
-std::string cloudBackupReadiness(){return "User-owned cloud backup foundation: local encrypted file and bounded compressed/deduplicated directory snapshots and new-file/tree recovery; distant-chunk archives use SPTREE02, requiring an R136-or-newer recovery engine. Older SPTREE01 archives remain readable. Experimental rclone Google Drive, Dropbox, pCloud, OneDrive and Box transport supports managed browser enrollment and private encrypted configuration; no rclone provider live-qualified. Explicit two-snapshot encrypted delta creation, direct Dropbox delta upload/fetch, and restore available; retains exact base. New R139 recurring Dropbox grants automatically select authenticated one-layer deltas for significant savings, keep full checkpoints and export portable two-object recovery tickets; earlier grants remain full-only. Sync.com and Proton Drive not enabled. No Central Backup Vault dependency. Local due-check profiles support pause/resume, interrupted transaction recovery, authenticated unchanged-snapshot reuse, source-independent restore and profile-pinned user timer export; experimental recurring cloud grant/runner implemented for existing encrypted accounts; explicit current remote readback verification; timer export is not activation; R137 direct Dropbox user-timer execution is live-qualified. Direct Dropbox browser PKCE enrollment, token refresh and manual encrypted transfer passed R125 target-machine testing; R137 user-timer scheduling, delta transfer, multipart recovery, reauthorization and revocation passed live on the target system. R138 managed enrollment remains unqualified against real additional providers; R139 incremental scheduling and credential write/readback are fixture-qualified only. Production release remains gated.";}
+std::string cloudBackupReadiness(){return "User-owned cloud backup foundation: local encrypted file and bounded compressed/deduplicated directory snapshots and new-file/tree recovery; distant-chunk archives use SPTREE02, requiring an R136-or-newer recovery engine. Older SPTREE01 archives remain readable. Experimental rclone Google Drive, Dropbox, pCloud, OneDrive and Box transport supports managed browser enrollment and private encrypted configuration; no rclone provider live-qualified. Explicit two-snapshot encrypted delta creation, direct Dropbox delta upload/fetch, and restore available; retains exact base. New R139 recurring Dropbox grants automatically select authenticated one-layer deltas for significant savings, keep full checkpoints and export portable two-object recovery tickets; earlier grants remain full-only. Sync.com and Proton Drive not enabled. No Central Backup Vault dependency. Local due-check profiles support pause/resume, interrupted transaction recovery, authenticated unchanged-snapshot reuse, source-independent restore and profile-pinned user timer export; experimental recurring cloud grant/runner implemented for existing encrypted accounts; explicit current remote readback verification; timer export is not activation; R137 direct Dropbox user-timer execution is live-qualified. Direct Dropbox browser PKCE enrollment, token refresh and manual encrypted transfer passed R125 target-machine testing; R137 user-timer scheduling, delta transfer, multipart recovery, reauthorization and revocation passed live on the target system. R138 managed enrollment remains unqualified against real additional providers; R139 incremental scheduling and credential write/readback are fixture-qualified only. R140 managed rclone adapter uses independently signed upstream releases, local synthetic transport qualification, atomic version activation, retained rollback and an optional daily user timer. Live upstream and additional-provider qualification pending. Production release remains gated.";}
 #include "cloud_oauth.inc"
 #include "cloud_managed.inc"
 

@@ -650,3 +650,8 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME native-cloud-delta COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cloud_delta.py $<TARGET_FILE:syspulse-inspect>)
   set_tests_properties(native-cloud-delta PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 endif()
+# R140: exact embedded adapter update helper, disposable release signer and transport fixture.
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_test(NAME native-cloud-adapter COMMAND /usr/bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cloud_adapter.sh ${CMAKE_CURRENT_SOURCE_DIR}/src/cloud_adapter_script.inc $<TARGET_FILE:syspulse-inspect>)
+  set_tests_properties(native-cloud-adapter PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+endif()

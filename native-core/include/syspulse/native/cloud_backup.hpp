@@ -23,6 +23,8 @@ int runCloudSchedule(const std::string& profile,std::ostream&,const std::functio
 int verifyCloudSchedule(const std::string& profile,std::istream&,std::ostream&,const std::function<bool()>& cancelled={});
 int exportCloudScheduleTimer(const std::string& profile,const std::string& dest,std::istream&,std::ostream&);
 bool validCloudRemote(std::string_view remote);
+bool validCloudAdapterAction(std::string_view action);
+int manageCloudAdapter(const std::string&,std::istream&,std::ostream&,const std::function<bool()>& cancelled={});
 bool validManagedProvider(std::string_view provider);
 std::string managedCloudConfig(const std::string& remote);
 std::string managedCloudSeed(const std::string& password);
