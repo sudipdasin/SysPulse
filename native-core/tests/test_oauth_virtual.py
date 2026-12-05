@@ -8,7 +8,7 @@ if os.getuid()==0:
 class Provider:
     def __init__(self):
         self.code = {}; self.refresh = set(); self.access = set(); self.vault = {}; self.objects = {}; self.uploads = 0; self.renewals = 0; self.exchanges = 0
-        self.quota = 10**9; self.wrong_account = False; self.deny_refresh = False; self.locked = False; self.force_401 = False; self.interrupt = False; self.corrupt = False; self.redirect = False; self.account = 'dbid:virtual-account-01'; self.bad_pkce = False; self.bad_download = False; self.download_fault = None; self.scope = None; self.deny_revoke=False; self.revocations=0; self.access_refresh={}; self.sessions={}; self.session_starts=0; self.session_appends=0; self.session_finishes=0; self.deny_append=False; self.interrupt_finish=False
+        self.quota = 10**9; self.wrong_account = False; self.deny_refresh = False; self.locked = False; self.force_401 = False; self.interrupt = False; self.corrupt = False; self.redirect = False; self.account = 'dbid:virtual-account-01'; self.bad_pkce = False; self.bad_download = False; self.download_fault = None; self.scope = None; self.deny_revoke=False; self.revocations=0; self.access_refresh={}; self.sessions={}; self.session_starts=0; self.session_appends=0; self.session_finishes=0; self.deny_append=False; self.interrupt_finish=False; self.bad_store=False
     def token(self):
         t='synthetic-access-'+secrets.token_hex(16); r='synthetic-refresh-'+secrets.token_hex(16); self.access.add(t); self.refresh.add(r); self.access_refresh[t]=r; return {'access_token':t,'refresh_token':r,'token_type':'bearer','expires_in':1, **({'scope':self.scope} if self.scope is not None else {})}
 P=Provider()
@@ -43,7 +43,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith('/fixture/keyring/'):
             if P.locked: return self.reply(503)
             ident=path.rsplit('/',1)[1]
-            if data: P.vault[ident]=json.loads(data); return self.reply(200)
+            if data:
+                P.vault[ident]=json.loads(data)
+                if P.bad_store: P.vault[ident]["refresh"]="synthetic-refresh-corrupted"
+                return self.reply(200)
             return self.reply(200,P.vault[ident]) if ident in P.vault else self.reply(404)
         if path=='/oauth2/token':
             q=urllib.parse.parse_qs(data.decode()); assert q['client_id']==['virtual-app']; assert 'client_secret' not in q
@@ -343,6 +346,39 @@ with tempfile.TemporaryDirectory(prefix='syspulse-oauth-') as root:
     originalbase=P.objects.pop(bn);run(['delta-fetch',global_profile,newbase,newdelta,key,dh],'FETCH DROPBOX DELTA',4);check(not newdelta.exists(),'R137 missing remote base refuses delta download publication');P.objects[bn]=originalbase
     run(['delta-fetch',global_profile,newbase,newdelta,key,dh],'FETCH DROPBOX DELTA');check(hashlib.sha256(newdelta.read_bytes()).hexdigest()==dh,'R137 fresh delta download matches pinned ciphertext')
     output=work/'delta-restored';run(['delta-restore',newbase,newdelta,key,output],'RESTORE DELTA');check((output/'blob').read_bytes()==changed,'R137 complete independent remote two-object recovery after local loss')
+    # R139 automated incremental schedule: full base plus one-layer delta, persistent retry and portable recovery.
+    P.quota=10**9;rc,out=enroll();assert rc==0;incprof=re.search(r'Profile ID: ([a-f0-9]{32})',out)[1]
+    incsrc=work/'incremental-source';incsrc.mkdir(mode=0o700);incstore=work/'incremental-store';incstore.mkdir(mode=0o700);incp=profiles/'incremental';data=random.Random(139).randbytes(4*1024*1024);(incsrc/'blob').write_bytes(data)
+    run(['local-create',incp,incsrc,key,incstore,1],'ENABLE LOCAL BACKUP');out=run(['scheduled-enroll',incp,incprof],'ENABLE DROPBOX SCHEDULE');pins=re.search(r'Profile SHA256: ([a-f0-9]{64}) Grant SHA256: ([a-f0-9]{64})',out).groups();iargs=['scheduled-run',incp,*pins]
+    count=P.uploads;run(iargs,'');base_receipt=next(profiles.glob('incremental.receipt-*'));base_lines=base_receipt.read_text().splitlines();base_hash=base_lines[3];base_name='/sp-'+base_hash+'.spc';check(P.uploads==count+1 and base_name in P.objects,'R139 initial full checkpoint remains independently recoverable')
+    base_lines[1]=str(int(time.time())-10800);base_receipt.write_text('\n'.join(base_lines)+'\n');changed=data[:1048576]+b'R139'+data[1048580:];(incsrc/'blob').write_bytes(changed)
+    # Remove the remote base temporarily; no orphan delta may be uploaded.
+    base_bytes=P.objects.pop(base_name);run(iargs,'',4);check(P.uploads==count+1 and len(list(profiles.glob('incremental.dropbox-receipt-*')))==1,'R139 missing remote base blocks dependent upload');P.objects[base_name]=base_bytes
+    candidate=next(incstore.glob('.spdelta-*'));candidate_bytes=candidate.read_bytes();delta_hash=hashlib.sha256(candidate_bytes).hexdigest();delta_name='/sp-'+delta_hash+'.spc';check(len(candidate_bytes)<len(base_bytes)//10,'R139 automatic changed-chunk delta saves over 90 percent upload bytes')
+    P.interrupt=True;run(iargs,'',4);P.interrupt=False;check(P.uploads==count+2 and P.objects[delta_name]==candidate_bytes and len(list(profiles.glob('incremental.dropbox-receipt-*')))==1,'R139 ambiguous delta upload retains candidate and no success receipt')
+    P.quota=0;out=run(iargs,'');check('incremental upload' in out and P.uploads==count+2 and candidate.read_bytes()==candidate_bytes,'R139 exact-ciphertext retry succeeds at full quota without duplicate upload')
+    newer=max(profiles.glob('incremental.receipt-*'),key=lambda x:int(x.read_text().splitlines()[1]));selected=newer.read_text().splitlines()[3];renewals=P.renewals;out=run(['scheduled-status',incp],'');check(f'INCREMENTAL {selected} {base_hash} {delta_hash}' in out and P.renewals==renewals,'R139 inventory maps stable snapshot identity to exact full base and delta without network')
+    rec=next(r for r in profiles.glob('incremental.dropbox-receipt-*') if r.read_text().startswith('SPDROPBOXDELTA2'));raw=rec.read_bytes();rec.write_bytes(raw.replace(delta_hash.encode(),b'f'*64));run(['scheduled-verify',incp,selected],'VERIFY DROPBOX BACKUP',4);rec.write_bytes(raw);check(P.renewals==renewals,'R139 altered delta receipt HMAC rejected before credentials')
+    iticket=work/'incremental-ticket';run(['recovery-export',incp,selected,iticket],'EXPORT DROPBOX RECOVERY');check(iticket.read_bytes().startswith(b'SPDROPBOXRECOVERY2') and base_hash.encode() in iticket.read_bytes() and delta_hash.encode() in iticket.read_bytes(),'R139 portable ticket authenticates both remote object identifiers')
+    shutil.rmtree(incsrc);shutil.rmtree(incstore);run(['scheduled-verify',incp,selected],'VERIFY DROPBOX BACKUP');dest=work/'incremental-restored';run(['scheduled-restore',incp,selected,dest],'RESTORE DROPBOX BACKUP');check((dest/'blob').read_bytes()==changed,'R139 scheduled restore succeeds after complete local source and archive loss')
+    base_bytes=P.objects.pop(base_name);run(['recovery-restore',incprof,iticket,key,work/'incremental-missing'],'RESTORE DROPBOX RECOVERY',4);P.objects[base_name]=base_bytes;check(not (work/'incremental-missing').exists(),'R139 portable recovery with missing base publishes no plaintext')
+    for x in profiles.glob('incremental*'): x.unlink()
+    rc,out=enroll();assert rc==0;fresh=re.search(r'Profile ID: ([a-f0-9]{32})',out)[1];P.vault.pop(incprof);dest=work/'incremental-portable';run(['recovery-restore',fresh,iticket,key,dest],'RESTORE DROPBOX RECOVERY');check((dest/'blob').read_bytes()==changed and not incp.exists(),'R139 fresh-profile portable recovery restores the exact delta after schedule loss')
+    # Bounded checkpoint interval and full fallback: no dependency chains.
+    P.quota=10**9;periodsrc=work/'period-source';periodsrc.mkdir(mode=0o700);periodstore=work/'period-store';periodstore.mkdir(mode=0o700);periodp=profiles/'period';perioddata=bytearray(random.Random(140).randbytes(1024*1024+65536));(periodsrc/'blob').write_bytes(perioddata)
+    run(['local-create',periodp,periodsrc,key,periodstore,1],'ENABLE LOCAL BACKUP');out=run(['scheduled-enroll',periodp,fresh],'ENABLE DROPBOX SCHEDULE');ppins=re.search(r'Profile SHA256: ([a-f0-9]{64}) Grant SHA256: ([a-f0-9]{64})',out).groups();pargs=['scheduled-run',periodp,*ppins];run(pargs,'')
+    def period_age():
+        for j,r in enumerate(sorted(profiles.glob('period.receipt-*'),key=lambda x:int(x.read_text().splitlines()[1]))):
+            lines=r.read_text().splitlines();lines[1]=str(int(time.time())-10800+j);r.write_text('\n'.join(lines)+'\n')
+    period_base=next(profiles.glob('period.receipt-*')).read_text().splitlines()[3]
+    for j in range(7):
+        period_age();perioddata[65536+j]^=1;(periodsrc/'blob').write_bytes(perioddata);out=run(pargs,'');check('incremental upload' in out,'R139 bounded delta checkpoint '+str(j+1))
+    period_age();perioddata[65544]^=1;(periodsrc/'blob').write_bytes(perioddata);out=run(pargs,'');current=max(profiles.glob('period.receipt-*'),key=lambda x:int(x.read_text().splitlines()[1])).read_text().splitlines()[3];check('incremental upload' not in out and '/sp-'+current+'.spc' in P.objects,'R139 periodic full checkpoint after seven deltas')
+    delta_receipts=[x.read_text().splitlines() for x in profiles.glob('period.dropbox-receipt-*') if x.read_text().startswith('SPDROPBOXDELTA2')];check(len(delta_receipts)==7 and all(x[5]==period_base for x in delta_receipts),'R139 all seven deltas reference the same full base, not a chain')
+    period_age();(periodsrc/'blob').write_bytes(random.Random(141).randbytes(len(perioddata)));out=run(pargs,'');current=max(profiles.glob('period.receipt-*'),key=lambda x:int(x.read_text().splitlines()[1])).read_text().splitlines()[3];check('incremental upload' not in out and '/sp-'+current+'.spc' in P.objects,'R139 dense changed data falls back to independently recoverable full snapshot')
+    legstore=work/'legacy-store';legstore.mkdir(mode=0o700);legp=profiles/'legacy';run(['local-create',legp,periodsrc,key,legstore,1],'ENABLE LOCAL BACKUP');out=run(['scheduled-enroll',legp,fresh],'ENABLE DROPBOX SCHEDULE');legpins=re.search(r'Profile SHA256: ([a-f0-9]{64}) Grant SHA256: ([a-f0-9]{64})',out).groups();legacy=profiles/'legacy.dropbox';legacy.write_text(legacy.read_text().replace('SPDROPGRANT2','SPDROPGRANT1',1));legacy_pin=hashlib.sha256(legacy.read_bytes()).hexdigest();run(['scheduled-run',legp,legpins[0],legacy_pin],'');check(next(profiles.glob('legacy.dropbox-receipt-*')).read_text().startswith('SPDROPBOXRECEIPT1'),'R139 legacy full-only grant is still parsed and executed')
+    P.bad_store=True;rc,out=enroll();P.bad_store=False;check(rc==4 and 'KEYRING_SAVE_REFUSED' in out,'R139 corrupted credential store readback prevents enrollment success')
+    P.bad_store=True;run(['recovery-restore',fresh,iticket,key,work/'bad-rotation'],'RESTORE DROPBOX RECOVERY',4);P.bad_store=False;check(not (work/'bad-rotation').exists(),'R139 corrupted rotated credential cannot authorize a restoration')
     if '--large' in sys.argv:
         # Exercise the actual production multipart threshold, not a test-only lowered limit.
         P.quota=10**9;P.scope=None;rc,out=enroll();assert rc==0;largeprof=re.search(r'Profile ID: ([a-f0-9]{32})',out)[1]

@@ -1,0 +1,10 @@
+# R139: incremental scheduled cloud recovery
+
+Engineering checkpoint, not production release. Base: R138 87416d63279f91c0f1327d8550c0690dcfaf2f5e.
+
+- New explicitly approved SPDROPGRANT2 grants permit dependent incremental snapshots; legacy grants remain full-only. Full local encrypted snapshots are retained. A full remote checkpoint is generated at least every eight successful snapshots; deltas require a full base and at least 25% savings. Missing or invalid remote base fails closed. No automatic pruning.
+- Authenticated receipt and portable ticket v2 bind base, delta and target digests; recovery verifies both remote objects and exact reconstruction. Stable encrypted candidates support interrupted transfer retries. Legacy receipt/ticket reads remain supported.
+- Dropbox token storage now requires exact keyring readback before acceptance. A provider invalidation followed by failed local persistence may still require reauthorization. Managed rclone config-pin rotation remains fail-closed; this is not a solution for that path.
+- Qualification: 202/202 virtual HTTP/keyring/restore checks; 98/101 unique native suites across correct execution contexts, zero failures and three environment-dependent skips; two isolated disposable signed-feed fixture tests. Native AMD64 engineering package admission, payload integrity and extracted X11 wide/narrow startup passed.
+- R137 native Dropbox was previously qualified on the physical target. R139 automatic incremental scheduling and rotated-secret rejection are virtual only. Additional managed-provider browser sessions remain unqualified. Official Proton Drive CLI and Sync.com Linux WebDAV bridge are candidates, not implemented adapters. No verified vendor binaries or real additional account sessions available here.
+- Production update signing requires the authorized private key matching the existing package trust anchor and live feed acceptance. No replacement production key generated. Physical Mint desktop installation, upgrade and administrator-session acceptance outstanding; engineering package is not a recommended update.
