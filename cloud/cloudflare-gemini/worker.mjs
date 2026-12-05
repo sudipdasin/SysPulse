@@ -118,4 +118,15 @@ export async function handleAdvisory(request,env,reserver=reserve){
   return response({model:ADVISOR_MODEL,checks:parsed.checks,advisoryOnly:true});
  }catch{return response({error:'provider-unavailable'},503);}
 }
-export default {fetch:(request,env)=>new URL(request.url).pathname==='/api/advisory'?handleAdvisory(request,env):handle(request,env)};
+// Runtime identity is supplied by Cloudflare, never by request headers.
+export const validVersionId=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
+export async function dispatch(request,env,fetcher=fetch,reserver=reserve){
+ const version=env.CF_VERSION_METADATA?.id;
+ const expected=request.headers.get('X-SysPulse-Expected-Version');
+ const result=expected!==null&&(!validVersionId(version)||expected!==version)
+  ?response({error:'version-mismatch'},409)
+  :new URL(request.url).pathname==='/api/advisory'?await handleAdvisory(request,env,reserver):await handle(request,env,fetcher,reserver);
+ if(validVersionId(version)){const headers=new Headers(result.headers);headers.set('X-SysPulse-Worker-Version',version);return new Response(result.body,{status:result.status,headers});}
+ return result;
+}
+export default {fetch:(request,env)=>dispatch(request,env)};

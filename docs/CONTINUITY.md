@@ -192,3 +192,6 @@ See [canonical source and live AI qualification](NATIVE_R105_CANONICAL_RECONCILI
 
 ### R112 reviewed integration candidate — 2026-12-05
 See [critical reconciliation](NATIVE_R112_CRITICAL_RECONCILIATION.md). All 31 source overlay paths verified, no removals. Offline-first AI pipeline and atomic cooldown protection retained. Canonical ref not advanced until applicable backup governance is satisfied. No final release or live inference claim.
+
+### R113 critical engineering checkpoint — 2026-12-05
+See [R113 critical qualification](NATIVE_R113_CRITICAL_RELEASE.md). R113 runtime version pin and isolated provider quota cooldown changes recovered from the completed local build; 93/96 prior native suites, 49 gateway, 9 fresh selected native, 39 signed exact-package verifier scenarios. Live hosted 7/7 checks including Llama and Gemini passed; version 24 now 100% public review, quota 2/10 at readback, same durable namespace, temporary workflow/worker removed. External desktop HTTP, actual signed online updates, physical PolicyKit session and independent encrypted source backup/restore remain required. Stage source separately, preserve canonical R105 and R112 repair checkpoint; no stable publication.

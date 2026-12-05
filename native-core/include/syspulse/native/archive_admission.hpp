@@ -20,6 +20,7 @@ std::optional<std::string> captureUpdateInspection(std::vector<std::string>,unsi
 std::optional<std::string> admitOnlineHttp200(std::string_view output,std::size_t bodyLimit);
 // Exact fixed gateway quota frame; never treated as model evidence.
 bool isGatewayQuotaFrame(std::string_view output);
+bool isProviderQuotaFrame(std::string_view output);
 bool cloudGatewayConfigured() noexcept;
 // Internal fixed read-only diagnostic routes.
 std::optional<std::string> captureDiagnosticInspection(std::vector<std::string>,bool session=false);

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Read-only synthetic qualification. Boundary mode never submits admitted evidence.
 import {pathToFileURL} from 'node:url';
-import {ADVISOR_MODEL,admittedPanel,relevantAdvisory} from './worker.mjs';
+import {ADVISOR_MODEL,admittedPanel,relevantAdvisory,validVersionId} from './worker.mjs';
 const approvedConfigs=new WeakSet();
-export const REVIEWED_VERSION='46392aa8-be58-4b67-a5af-5e5a24458435';
 export const ORIGIN='https://syspulse-ai-intelligence-r88.sudipdasin.workers.dev';
 const states=()=>['hold','not-flagged','not-flagged','flagged','not-flagged','unknown','not-flagged'];
 const evidence=votes=>({consent:true,states:states(),votes});
@@ -20,12 +19,14 @@ export function config(argv,env,now=new Date()){
  const [mode='public',operation='boundary',scenario,...extra]=argv;
  const origin=env.SYSPULSE_TEST_ORIGIN||ORIGIN;
  const token=env.SYSPULSE_OWNER_TEST_TOKEN||'';
+ const version=env.SYSPULSE_VERIFIED_WORKER_VERSION;
+ if(!validVersionId(version))throw Error('provider-verified version ID required');
  if(origin!==ORIGIN||!['qualification','public'].includes(mode)||extra.length||!['boundary','inference','quota-fixture'].includes(operation))throw Error('invalid configuration');
  if(mode==='qualification'&&!/^[\x21-\x7e]{32,128}$/.test(token))throw Error('qualification token required');
  if(operation==='boundary'&&scenario!==undefined)throw Error('unexpected scenario');
  if(operation==='quota-fixture'&&(mode!=='qualification'||scenario!==undefined||env.SYSPULSE_CONFIRM_QUOTA_FIXTURE!=='yes'))throw Error('quota fixture not authorized');
- if(operation==='inference'&&(!['zero','single','panel','advisory','invalid-panel'].includes(scenario)||env.SYSPULSE_CONFIRM_INFERENCE!=='one-reservation'||env.SYSPULSE_QUOTA_DAY!==now.toISOString().slice(0,10)||env.SYSPULSE_VERIFIED_WORKER_VERSION!==REVIEWED_VERSION))throw Error('inference not authorized for current UTC day');
- const c=Object.freeze({origin,token:mode==='qualification'?token:'',mode,operation,scenario,...(operation==='inference'?{day:env.SYSPULSE_QUOTA_DAY}:{})});approvedConfigs.add(c);return c;
+ if(operation==='inference'&&(!['zero','single','panel','advisory','invalid-panel'].includes(scenario)||env.SYSPULSE_CONFIRM_INFERENCE!=='one-reservation'||env.SYSPULSE_QUOTA_DAY!==now.toISOString().slice(0,10)))throw Error('inference not authorized for current UTC day');
+ const c=Object.freeze({origin,version,token:mode==='qualification'?token:'',mode,operation,scenario,...(operation==='inference'?{day:env.SYSPULSE_QUOTA_DAY}:{})});approvedConfigs.add(c);return c;
 }
 export async function boundedJson(r,limit=4096){
  if(!r.headers.get('content-type')?.split(';')[0].trim().toLowerCase().match(/^application\/json$/))throw Error('non-json response');
@@ -39,8 +40,8 @@ export async function run(c,{fetcher=fetch,emit=()=>{}}={}){
  approvedConfigs.delete(c); // Every approved configuration admits at most one run.
  let calls=0,attempts=0;const results=[];
  const check=(name,ok)=>{const item={name,pass:!!ok};results.push(item);emit(item);if(!ok)throw Error(name);};
- async function call(path,body,auth=true){const headers={Accept:'application/json'};if(body!==undefined)headers['Content-Type']='application/json';if(auth&&c.mode==='qualification')headers.Authorization='Bearer '+c.token;
-  calls++;const r=await fetcher(c.origin+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(35000)});if(r.status>=300&&r.status<400)throw Error('redirect response');return {status:r.status,value:await boundedJson(r)};}
+ async function call(path,body,auth=true){const headers={Accept:'application/json','X-SysPulse-Expected-Version':c.version};if(body!==undefined)headers['Content-Type']='application/json';if(auth&&c.mode==='qualification')headers.Authorization='Bearer '+c.token;
+  calls++;const r=await fetcher(c.origin+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(35000)});if(r.status>=300&&r.status<400)throw Error('redirect response');if(r.headers.get('X-SysPulse-Worker-Version')!==c.version)throw Error('runtime version mismatch');return {status:r.status,value:await boundedJson(r)};}
  const health=await call('/health',undefined,false);check('health',health.status===200&&exact(health.value,['service','protocol','mode'])&&health.value.service==='SysPulse'&&health.value.protocol===1&&health.value.mode===c.mode);
  if(c.operation==='boundary'){
   if(c.mode==='qualification')check('owner-only',error(await call('/api/synthesize',{...fixture('panel'),raw:'synthetic-invalid'},false),401,'unauthorized'));

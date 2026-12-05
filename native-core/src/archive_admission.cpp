@@ -186,6 +186,7 @@ std::optional<std::string> admitOnlineHttp200(std::string_view output,std::size_
     return std::string(output);
 }
 bool isGatewayQuotaFrame(std::string_view output){return output=="{\"error\":\"quota-limit\"}\n429";}
+bool isProviderQuotaFrame(std::string_view output){return output=="{\"error\":\"provider-quota\"}\n429";}
 bool cloudGatewayConfigured() noexcept {
 #ifdef SYSPULSE_SYNTHESIS_URL
  return true;
@@ -203,6 +204,9 @@ std::optional<std::string> captureOnlineResponse(std::vector<std::string> args,u
     auto result=captureDiagnosticCommand(std::move(args),false,seconds,inputFd);
     if(gatewayAttempt&&result&&isGatewayQuotaFrame(*result)){
         (void)finishGatewayQuota(*gatewayAttempt);return {};
+    }
+    if(gatewayAttempt&&result&&isProviderQuotaFrame(*result)){
+        (void)finishProviderQuota(*gatewayAttempt);return {};
     }
     return result?admitOnlineHttp200(*result,bodyLimit):std::nullopt;
 }

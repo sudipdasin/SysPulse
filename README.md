@@ -69,3 +69,6 @@ See [source reconciliation and live AI qualification](docs/NATIVE_R105_CANONICAL
 
 ### R112 reviewed integration candidate
 See [R112 critical reconciliation](docs/NATIVE_R112_CRITICAL_RECONCILIATION.md). R112 code and tests are staged for canonical integration, not a stable release. Existing acceptance hold remains binding.
+
+### R113 critical engineering checkpoint — 2026-12-05
+[Live AI and critical release qualification](docs/NATIVE_R113_CRITICAL_RELEASE.md): exact R113 gateway version 24 passed real internal Llama and Gemini inference and five boundary checks, then 100% public review deployment. 49 local gateway tests and 39 exact-package signed fixture scenarios passed. Native R113 reviewed integration candidate remains separate pending backup/restore, production signing and real XFCE update/administrator acceptance. No production release or owner installation recommendation.

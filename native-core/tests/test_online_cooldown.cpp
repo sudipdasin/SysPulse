@@ -68,5 +68,28 @@ int main(){
  const auto stamp=end+step*4;auto origin=beginOnlineAttemptAt(d,4,stamp),replacement=beginOnlineAttemptAt(otherFd,4,stamp);ck(origin&&replacement,"same time independent reservations");
  ck(!finishOnlineAttemptAt(otherFd,*origin,true),"foreign directory completion rejected");ck(!finishGatewayQuotaAt(otherFd,*origin,stamp+1,day+100),"foreign quota completion rejected");
  ck(finishOnlineAttemptAt(otherFd,*replacement,true),"replacement retains own pending attempt");ck(finishOnlineAttemptAt(d,*origin,true),"origin completion valid");close(otherFd);std::filesystem::remove_all(secondDir);
+ using syspulse::native::detail::finishProviderQuotaAt;
+ const auto pt=stamp+step*2;auto upstream=beginOnlineAttemptAt(d,5,pt);ck(upstream.has_value(),"upstream attempt");
+ ck(!finishProviderQuotaAt(d,*upstream,pt-1),"provider quota reversed time");
+ ck(!finishProviderQuotaAt(d,*upstream,pt+121*ns),"provider quota stale time");
+ ck(finishProviderQuotaAt(d,*upstream,pt+ns),"provider-specific refusal persisted");
+ ck(!finishProviderQuotaAt(d,*upstream,pt+2*ns),"provider receipt replay denied");
+ ck(!finishOnlineAttemptAt(d,*upstream,true),"stale success cannot clear provider quota");
+ auto advisor=beginOnlineAttemptAt(d,4,pt+step);ck(advisor.has_value(),"Gemini quota does not block Workers AI");
+ ck(finishOnlineAttemptAt(d,*advisor,true),"advisor completion independent");
+ ck(!beginOnlineAttemptAt(d,5,pt+901*ns-1),"upstream deadline enforced");
+ auto renewed=beginOnlineAttemptAt(d,5,pt+901*ns);ck(renewed.has_value(),"upstream exact re-entry");
+ ck(finishOnlineAttemptAt(d,*renewed,true),"upstream recovery completion");
+ ck(!beginOnlineAttemptAt(d,5,pt+901*ns+step-1),"base spacing preserved");
+ auto after=beginOnlineAttemptAt(d,5,pt+901*ns+step);ck(after.has_value(),"normal rate resumed");
+ ck(finishGatewayQuotaAt(d,*after,pt+901*ns+step+ns,day+100),"shared quota still applies");
+ ck(!beginOnlineAttemptAt(d,4,pt+901*ns+step*2),"shared block still enforced");
+ ck(unlinkat(d,"provider-quota-5.stamp",0)==0,"provider fixture cleanup");
+ ck(symlinkat("tier-5.stamp",d,"provider-quota-5.stamp")==0,"unsafe provider record fixture");
+ ck(!beginOnlineAttemptAt(d,5,pt+2000*ns),"unsafe provider state rejected");
+ ck(unlinkat(d,"provider-quota-5.stamp",0)==0,"provider symlink removed");
+ auto nonGateway=beginOnlineAttemptAt(d,6,pt+2000*ns);ck(nonGateway.has_value(),"non-gateway attempt");
+ ck(!finishProviderQuotaAt(d,*nonGateway,pt+2000*ns),"non-gateway cannot set provider quota");
+ ck(finishOnlineAttemptAt(d,*nonGateway,true),"non-gateway completion");
  close(d);std::filesystem::remove_all(folder);std::cout<<count<<" cooldown checks passed\n";
 }
