@@ -52,8 +52,9 @@ bool requestOAuth(const std::string& url,const std::string& data,const std::stri
     response.okay=true;return true;
 }
 // Only test binaries contain the fake credential-service endpoints. Production uses OS Secret Service.
-bool secretOAuth(bool store,const std::string& id,SecretText& value,bool clear=false){if(!profileId(id))return false;
+bool secretOAuth(bool store,const std::string& id,SecretText& value,bool clear=false,bool managed=false){if(!profileId(id))return false;
 #ifdef SYSPULSE_OAUTH_VIRTUAL_TEST
+    if(managed)return false;
     Response r; if(!requestOAuth(endpoint("",((clear?"/fixture/clear/":"/fixture/keyring/")+id).c_str()),store?value.s:std::string{}, {},"application/json",{},r,{}))return false;
     if(r.status!=200)return false;
     if(!store&&!clear)value.s=r.body;
@@ -62,7 +63,7 @@ bool secretOAuth(bool store,const std::string& id,SecretText& value,bool clear=f
     if(!trusted("/usr/bin/secret-tool"))return false;
     Fd in(static_cast<int>(syscall(SYS_memfd_create,"syspulse-secret-in",1U))),out(static_cast<int>(syscall(SYS_memfd_create,"syspulse-secret-out",1U)));if(in.n<3||out.n<3)return false;
     if(store&&(!writeAll(in.n,reinterpret_cast<const unsigned char*>(value.s.data()),value.s.size())||lseek(in.n,0,SEEK_SET)<0))return false;
-    std::vector<std::string> a{"/usr/bin/secret-tool"};if(clear){a.push_back("clear");}else if(store){a.push_back("store");a.push_back("--label=SysPulse Dropbox backup");}else a.push_back("lookup");a.insert(a.end(),{"application","syspulse-dropbox-oauth","profile",id});
+    std::vector<std::string> a{"/usr/bin/secret-tool"};if(clear){a.push_back("clear");}else if(store){a.push_back("store");a.push_back(managed?"--label=SysPulse managed cloud account":"--label=SysPulse Dropbox backup");}else a.push_back("lookup");a.insert(a.end(),{"application",managed?"syspulse-cloud":"syspulse-dropbox-oauth","profile",id});
     std::vector<char*> argv;for(auto& s:a)argv.push_back(s.data());argv.push_back(nullptr);
     std::vector<std::string> e{"PATH=/usr/bin:/bin","LC_ALL=C"};for(auto n:{"HOME","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS"})if(auto v=std::getenv(n))e.emplace_back(std::string(n)+"="+v);std::vector<char*> env;for(auto& s:e)env.push_back(s.data());env.push_back(nullptr);
     posix_spawn_file_actions_t fa;if(posix_spawn_file_actions_init(&fa))return false;int rc=posix_spawn_file_actions_adddup2(&fa,in.n,0);if(!rc)rc=posix_spawn_file_actions_adddup2(&fa,out.n,1);if(!rc)rc=posix_spawn_file_actions_addopen(&fa,2,"/dev/null",O_WRONLY,0);if(!rc)rc=posix_spawn_file_actions_addclosefrom_np(&fa,3);pid_t pid=-1;if(!rc)rc=posix_spawn(&pid,a[0].c_str(),&fa,nullptr,argv.data(),env.data());posix_spawn_file_actions_destroy(&fa);if(rc)return false;

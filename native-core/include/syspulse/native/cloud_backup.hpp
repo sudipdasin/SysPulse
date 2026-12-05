@@ -23,6 +23,11 @@ int runCloudSchedule(const std::string& profile,std::ostream&,const std::functio
 int verifyCloudSchedule(const std::string& profile,std::istream&,std::ostream&,const std::function<bool()>& cancelled={});
 int exportCloudScheduleTimer(const std::string& profile,const std::string& dest,std::istream&,std::ostream&);
 bool validCloudRemote(std::string_view remote);
+bool validManagedProvider(std::string_view provider);
+std::string managedCloudConfig(const std::string& remote);
+std::string managedCloudSeed(const std::string& password);
+int runManagedCloudProbe(const std::string& config,const std::string& remote,const std::string& workspace,std::ostream&,const std::function<bool()>& cancelled={});
+int enrollManagedCloud(const std::string& provider,std::istream&,std::ostream&,const std::function<bool()>& cancelled={});
 std::string cloudBackupReadiness();
 // Account must already be configured in an encrypted rclone config. First-wave providers only.
 // Upload creates a new opaque object and compares independent remote bytes; fetch requires pinned digest.
