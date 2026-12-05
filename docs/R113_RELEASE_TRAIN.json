@@ -1,0 +1,60 @@
+{
+  "packages": [
+    {
+      "version": "3.0.0~native.r110+preview1",
+      "sha256": "a53b1c665b80f2872a85caf24d4a34df890701e5ddcc492fa01825323c24c980",
+      "file": "SysPulse-R110-preview-amd64.deb",
+      "bytes": 2484256
+    },
+    {
+      "version": "3.0.0~native.r111+preview1",
+      "sha256": "55f3b523f9890e0bf3cb4b9893bf7e54210db20b277709c94c36762b1d2442db",
+      "file": "SysPulse-R111-preview-amd64.deb",
+      "bytes": 2489620
+    },
+    {
+      "version": "3.0.0~native.r112+preview1",
+      "sha256": "22b2a8d1d52100bf25ceb5c10852f9a5202a4f8f0f7b7f5f30a667c59372f4d8",
+      "file": "SysPulse-R112-preview-amd64.deb",
+      "bytes": 2487704
+    },
+    {
+      "version": "3.0.0~native.r113+preview1",
+      "sha256": "243a2af0e470b9113c30f2059577db607637df11473bdd5bee9d6be931b23fd0",
+      "file": "SysPulse-R113-preview-amd64.deb",
+      "bytes": 2490400
+    }
+  ],
+  "stages": [
+    {
+      "stage": "bootstrap",
+      "latest": "R111",
+      "packages": [
+        110,
+        111
+      ]
+    },
+    {
+      "stage": "first",
+      "latest": "R112",
+      "packages": [
+        110,
+        111,
+        112
+      ]
+    },
+    {
+      "stage": "second",
+      "latest": "R113",
+      "packages": [
+        110,
+        111,
+        112,
+        113
+      ]
+    }
+  ],
+  "production_signed": false,
+  "published": false,
+  "physical_acceptance": false
+}

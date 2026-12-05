@@ -5,6 +5,7 @@ Use a protected owner GPG keyring, exact reviewed DEBs and their SHA256 values.
 The prior installed package must remain in the feed for authenticated recovery.
 """
 import argparse
+import ctypes
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 import hashlib
@@ -35,6 +36,19 @@ def digest(path):
 
 def run(*args):
     return subprocess.check_output(args,timeout=90,env={**os.environ,'LC_ALL':'C'})
+
+def publish_new_directory(source, destination):
+    # Linux renameat2(RENAME_NOREPLACE) closes the check/rename overwrite race.
+    # No fallback to a replacing rename when the kernel/filesystem refuses it.
+    lib = ctypes.CDLL(None, use_errno=True)
+    fn = getattr(lib, 'renameat2', None)
+    require(fn is not None, 'atomic no-replace directory publication unavailable')
+    fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    fn.restype = ctypes.c_int
+    if fn(-100, os.fsencode(source), -100, os.fsencode(destination), 1):
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+
 
 def build(packages, output, fingerprint, gnupg_home, inspector, *, verification_key=OWNER_KEY, expected_pin=OWNER_PIN):
     # The keyword-only overrides are used only in isolated tests, never exposed by CLI.
@@ -108,7 +122,7 @@ def build(packages, output, fingerprint, gnupg_home, inspector, *, verification_
         for item in root.rglob('*'): item.chmod(0o755 if item.is_dir() else 0o644)
         root.chmod(0o755)
         require(not os.path.lexists(output),'output appeared during build')
-        root.rename(output)
+        publish_new_directory(root, output)
     return output
 
 def main():
