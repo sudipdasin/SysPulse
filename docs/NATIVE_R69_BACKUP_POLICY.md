@@ -17,3 +17,7 @@ Backup & recovery: Backup tree, Restore tree, Back up app state, OS restore poin
 
 ## Failure handling and acceptance
 Pending work is not a published backup. Never delete automatically; retain independently verified backups on separate media, and manage retention manually. Snapshot provider failure, missing configuration, incomplete listing, mismatched identity and unverified backup refuse the covered operation. No automatic retry for uncertain mutations. Timeshift create/list evidence is not a restore test. Actual Mint restore, destructive rollback in a disposable VM, full disk imaging/restore, physical devices, real desktop PolicyKit and signed online update remain acceptance gates. No production installer recommendation yet. Do not count skipped tests as passes.
+
+
+## Superseding product scope — 2026-12-05
+See [user-owned cloud backup blueprint](NATIVE_CLOUD_BACKUP_BLUEPRINT.md). Central Backup Vault and Master CI belong solely to internal repository/workspace operations; they must not gate end-user installation, updates, backup, restore or application acceptance. Independent system recovery, authenticated online updates and real desktop authorization remain required. Historical internal-vault references are not product requirements. Cloud backup development is explicitly authorized internally, without relaxing existing installation or publication holds. No cloud provider is yet live-qualified.

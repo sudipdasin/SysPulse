@@ -60,3 +60,7 @@ See `NATIVE_R74_INTERRUPTED_ROLLBACK.md`; mandatory backup, independent digest, 
 
 ## R77 critical recovery evidence
 See `NATIVE_R77_CRITICAL_RECOVERY_EVIDENCE.md`. A command exit or operator acknowledgement alone cannot release a critical hold. Retain independent snapshot and package-health evidence gates and all existing owner acceptance holds.
+
+
+## Superseding product scope — 2026-12-05
+See [user-owned cloud backup blueprint](NATIVE_CLOUD_BACKUP_BLUEPRINT.md). Central Backup Vault and Master CI belong solely to internal repository/workspace operations; they must not gate end-user installation, updates, backup, restore or application acceptance. Independent system recovery, authenticated online updates and real desktop authorization remain required. Historical internal-vault references are not product requirements. Cloud backup development is explicitly authorized internally, without relaxing existing installation or publication holds. No cloud provider is yet live-qualified.

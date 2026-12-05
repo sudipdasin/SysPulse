@@ -195,3 +195,7 @@ See [critical reconciliation](NATIVE_R112_CRITICAL_RECONCILIATION.md). All 31 so
 
 ### R113 critical engineering checkpoint — 2026-12-05
 See [R113 critical qualification](NATIVE_R113_CRITICAL_RELEASE.md). R113 runtime version pin and isolated provider quota cooldown changes recovered from the completed local build; 93/96 prior native suites, 49 gateway, 9 fresh selected native, 39 signed exact-package verifier scenarios. Live hosted 7/7 checks including Llama and Gemini passed; version 24 now 100% public review, quota 2/10 at readback, same durable namespace, temporary workflow/worker removed. External desktop HTTP, actual signed online updates, physical PolicyKit session and independent encrypted source backup/restore remain required. Stage source separately, preserve canonical R105 and R112 repair checkpoint; no stable publication.
+
+
+## Superseding product scope — 2026-12-05
+See [user-owned cloud backup blueprint](NATIVE_CLOUD_BACKUP_BLUEPRINT.md). Central Backup Vault and Master CI belong solely to internal repository/workspace operations; they must not gate end-user installation, updates, backup, restore or application acceptance. Independent system recovery, authenticated online updates and real desktop authorization remain required. Historical internal-vault references are not product requirements. Cloud backup development is explicitly authorized internally, without relaxing existing installation or publication holds. No cloud provider is yet live-qualified.

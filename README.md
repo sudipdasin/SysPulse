@@ -72,3 +72,7 @@ See [R112 critical reconciliation](docs/NATIVE_R112_CRITICAL_RECONCILIATION.md).
 
 ### R113 critical engineering checkpoint — 2026-12-05
 [Live AI and critical release qualification](docs/NATIVE_R113_CRITICAL_RELEASE.md): exact R113 gateway version 24 passed real internal Llama and Gemini inference and five boundary checks, then 100% public review deployment. 49 local gateway tests and 39 exact-package signed fixture scenarios passed. Native R113 reviewed integration candidate remains separate pending backup/restore, production signing and real XFCE update/administrator acceptance. No production release or owner installation recommendation.
+
+
+## Owner scope correction — 2026-12-05
+[Standalone user-owned cloud backup blueprint](docs/NATIVE_CLOUD_BACKUP_BLUEPRINT.md) is binding for all future SysPulse product development. The internal Central Backup Vault is not an app dependency, end-user backup destination or product acceptance gate. Keep internal repository governance separate; preserve independent local/system recovery and signed-update/authorization gates. Develop the cloud backup feature internally while production acceptance remains open; no new install recommendation or unqualified release.

@@ -38,3 +38,7 @@ Optional per-process maintenance authorization uses the desktop's PolicyKit dial
 ## R96 optional online diagnostics
 
 With explicit online consent, fixed seven-category status indicators and bounded advisory check IDs can be sent to approved external AI services, including the project-managed Cloudflare Workers AI Llama and Gemini gateway. Public research excerpts remain separate from model requests. No raw system logs or arbitrary user prompts are transmitted by this path. Network providers may observe and retain connection or request metadata; this is not an anonymity guarantee. Cloudflare gateway credentials remain server-side. Local diagnosis remains available without online consent or quota. Online advice cannot authorize repair or override a local safety hold.
+
+
+## Planned user-owned cloud backup (owner directive 2026-12-05)
+See [cloud backup blueprint](docs/NATIVE_CLOUD_BACKUP_BLUEPRINT.md). Explicitly selected, locally encrypted backups to a user's own authorized provider are separate from diagnostic sharing. No developer relay, Central Backup Vault, automatic telemetry or credential export. Store remembered authorization only via protected local credential store. This is a planned feature, not a current data transfer capability.

@@ -17,3 +17,7 @@ Read docs/DEB_UPDATE_RELEASE_POLICY.md and docs/UPDATE_AND_AUTH_ACCEPTANCE_HOLD.
 
 ## Permanent source and report policy (R43)
 Before each diagnostic or repair development cycle, inspect the latest available project Sources, review useful new scripts and adapt only safe, licensed techniques to the native application. Default all exported diagnostic logs and reports to the current working directory; disclose and obtain explicit consent if private permissions cannot be enforced on a shared filesystem. Keep private application state and durable recovery receipts separate; never weaken recovery evidence requirements to accommodate shared storage. Preserve critical storage holds, independent backup verification, offline copy-first repair, explicit consent and real symptom verification. See docs/NATIVE_R43_STORAGE_RECOVERY.md.
+
+
+## Owner scope correction — 2026-12-05
+[Standalone user-owned cloud backup blueprint](docs/NATIVE_CLOUD_BACKUP_BLUEPRINT.md) is binding for all future SysPulse product development. The internal Central Backup Vault is not an app dependency, end-user backup destination or product acceptance gate. Keep internal repository governance separate; preserve independent local/system recovery and signed-update/authorization gates. Develop the cloud backup feature internally while production acceptance remains open; no new install recommendation or unqualified release.
