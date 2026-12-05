@@ -208,21 +208,22 @@ bool nativeCandidateLayout(const Path& root){
     }
     const auto key=read(root/criticalFiles.back(),65536);return key&&alphaKeyMatches(*key);
 }
-bool nativeFullPayloadMatches(const Path& installedRoot,const Path& expectedRoot){
+bool nativeFullPayloadMatches(const Path& installedRoot,const Path& expectedRoot,uid_t installedOwner){
     if(!fullLayout(expectedRoot))return false;
     for(const auto& name:payloadPaths()){
         if(!plainPath(installedRoot,name.string()))return false;
         for(auto parent=(installedRoot/name).parent_path();;parent=parent.parent_path()){
-            struct stat dir{};if(lstat(parent.c_str(),&dir)||!S_ISDIR(dir.st_mode)||dir.st_uid!=geteuid()||(dir.st_mode&0022))return false;
+            struct stat dir{};if(lstat(parent.c_str(),&dir)||!S_ISDIR(dir.st_mode)||dir.st_uid!=installedOwner||(dir.st_mode&0022))return false;
             if(parent==installedRoot)break;
             if(parent.empty()||parent==parent.root_path())return false;
         }
-        struct stat a{},b{};if(lstat((installedRoot/name).c_str(),&a)||lstat((expectedRoot/name).c_str(),&b)||a.st_uid!=geteuid()||a.st_nlink!=1||(a.st_mode&07777)!=(b.st_mode&07777))return false;
+        struct stat a{},b{};if(lstat((installedRoot/name).c_str(),&a)||lstat((expectedRoot/name).c_str(),&b)||a.st_uid!=installedOwner||a.st_nlink!=1||(a.st_mode&07777)!=(b.st_mode&07777))return false;
         auto actual=read(installedRoot/name,64u*1024u*1024u),expected=read(expectedRoot/name,64u*1024u*1024u);
         if(!actual||!expected||*actual!=*expected)return false;
     }
     return true;
 }
+bool nativeFullPayloadMatches(const Path& installedRoot,const Path& expectedRoot){return nativeFullPayloadMatches(installedRoot,expectedRoot,geteuid());}
 bool nativePackageLockFree(const Path& file,uid_t owner){
     int fd=open(file.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     if(fd<0)return errno==ENOENT;
@@ -304,6 +305,19 @@ int verifyNativePackageArtifact(const Path& deb,const std::string& expected,cons
     if(!std::filesystem::create_directory(payload,ec)||run({"/usr/bin/dpkg-deb","-x",local.string(),payload.string()},w.path/"extract-log",30)!=0)return refuse("Package payload extraction failed.");
     if(!nativeCandidateLayout(payload))return refuse("Extracted payload layout, permissions or pinned public key invalid.");
     std::cout<<"Offline package admission passed: "<<expected<<"\nSHA256: "<<expectedDigest<<"\nNo authenticity, installation or release authorization implied.\n";return 0;
+}
+
+int verifyInstalledRecoveryArtifact(const Path& deb,const std::string& expected,const std::string& expectedDigest){
+    if(!getuid()||getuid()!=geteuid()||getgid()!=getegid()||!nativeVersion(expected)||!hex64(expectedDigest))return 2;
+    auto refuse=[](const char* message){std::cerr<<message<<"\n";return 4;};
+    Work w;if(w.path.empty())return 3;
+    if(installedVersion(w.path)!=std::optional<std::string>(expected))return refuse("Installed native version differs from reviewed recovery package.");
+    auto bytes=read(deb,64u*1024u*1024u);const auto local=w.path/"recovery.deb";
+    if(!bytes||bytes->empty()||sha(*bytes)!=expectedDigest||!write(local,*bytes))return refuse("Recovery archive digest mismatch or unavailable.");
+    UpdateCheck reviewed;reviewed.authenticated=reviewed.newer=true;reviewed.digest=expectedDigest;reviewed.bytes=bytes->size();bytes.reset();
+    if(!nativePayloadMatches(reviewed,local)||!identityMatches(local,w.path,expected)||!safePackageControl(local,w.path/"control",w.path/"control-log")||!extractPackage(local,w.path/"payload",w.path/"extract-log"))return refuse("Recovery archive failed package admission.");
+    if(!nativeFullPayloadMatches("/",w.path/"payload",0)||installedVersion(w.path)!=std::optional<std::string>(expected))return refuse("Recovery archive does not match complete root-owned installed payload.");
+    std::cout<<"Exact installed recovery payload verified: "<<expected<<"\nSHA256: "<<expectedDigest<<"\nRead-only check; supplied digest is not signature or restore authorization.\n";return 0;
 }
 
 int verifyLegacyBootstrap(const Path& snapshot,const Path& deb,const std::string& expected,const std::string& expectedDigest){

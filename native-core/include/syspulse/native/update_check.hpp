@@ -14,6 +14,8 @@ bool nativeRecoveryMatches(const std::filesystem::path&,const std::filesystem::p
 bool nativeUpdatePlanMatches(std::string_view output,std::string_view version,bool downgrade=false,std::string_view previous={});
 // Exact supported preview payload and package-manager advisory lock inspection.
 bool nativeFullPayloadMatches(const std::filesystem::path& installedRoot,const std::filesystem::path& expectedRoot);
+bool nativeFullPayloadMatches(const std::filesystem::path& installedRoot,const std::filesystem::path& expectedRoot,uid_t installedOwner);
+int verifyInstalledRecoveryArtifact(const std::filesystem::path& deb,const std::string& expected,const std::string& expectedDigest);
 bool nativePackageLockFree(const std::filesystem::path&,uid_t);
 UpdateCheck discoverNativeUpdate();
 int installNativeUpdate(std::string_view token);
