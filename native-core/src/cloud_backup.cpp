@@ -9,10 +9,12 @@
 #include <utility>
 #include <vector>
 #include <chrono>
+#include <ctime>
 #include <limits>
 #include <cstdlib>
 #include <thread>
 #include <sstream>
+#include <sys/file.h>
 #if defined(__linux__)
 #include <fcntl.h>
 #include <unistd.h>
@@ -26,6 +28,10 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include <json-c/json.h>
+#include <dirent.h>
+#include <sys/syscall.h>
+#include <linux/fs.h>
+#include <zlib.h>
 #endif
 namespace syspulse::native {
 bool validCloudRemote(std::string_view s){
@@ -73,6 +79,29 @@ bool crypt(int src,int dst,const Key& k,std::uint64_t size,bool enc,Hash& digest
     if(enc&&(EVP_CIPHER_CTX_ctrl(c.get(),EVP_CTRL_GCM_GET_TAG,16,tag.data())!=1||!writeAll(dst,tag.data(),tag.size())))return false;
     unsigned int n=0;return EVP_DigestFinal_ex(md.get(),digest.data(),&n)==1&&n==digest.size();
 }
+// Bounded authenticated directory bundle. Included inside cloud_backup.cpp's Linux namespace.
+constexpr std::uint64_t treeCap=128ULL*1024*1024;
+constexpr std::size_t chunkSize=65536,windowSize=64,entryCap=2048;
+constexpr std::array<unsigned char,8> treeMagic{'S','P','T','R','E','E','0','1'};
+struct DirStream{DIR* p=nullptr;explicit DirStream(int fd){int d=dup(fd);if(d>=0){p=fdopendir(d);if(!p)close(d);}}~DirStream(){if(p)closedir(p);}};
+bool treePart(std::string_view s){return component(s)&&s.front()!='.'&&s.find('/')==s.npos;}
+bool number(int fd,std::uint64_t x){std::array<unsigned char,8>b{};for(int i=7;i>=0;--i){b[static_cast<std::size_t>(i)]=x&255;x>>=8;}return writeAll(fd,b.data(),b.size());}
+bool number(int fd,std::uint64_t& x,bool){std::array<unsigned char,8>b{};if(!readAll(fd,b.data(),b.size()))return false;x=0;for(auto c:b)x=(x<<8)|c;return true;}
+bool dirInfo(int fd,struct stat& s){return !fstat(fd,&s)&&S_ISDIR(s.st_mode)&&s.st_uid==getuid()&&!(s.st_mode&0022);}
+bool ancestor(int fd,const struct stat& root){Fd d(dup(fd));for(unsigned i=0;i<128&&d.n>=0;++i){struct stat a{},b{};if(fstat(d.n,&a))return true;if(a.st_dev==root.st_dev&&a.st_ino==root.st_ino)return true;Fd next(openat(d.n,"..",O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC));if(next.n<0||fstat(next.n,&b))return true;if(a.st_dev==b.st_dev&&a.st_ino==b.st_ino)return false;d=std::move(next);}return true;}
+struct Window{std::vector<std::vector<unsigned char>> slots;std::size_t pos=0;~Window(){for(auto& s:slots)OPENSSL_cleanse(s.data(),s.size());}void add(const std::vector<unsigned char>& s){if(slots.size()<windowSize)slots.push_back(s);else{OPENSSL_cleanse(slots[pos].data(),slots[pos].size());slots[pos]=s;}pos=(pos+1)%windowSize;}};
+struct TreeState{int bundle;dev_t dev;std::uint64_t total=0;std::size_t entries=0;Window window;const std::function<bool()>& stop;struct stat key{};std::vector<std::pair<std::string,struct stat>> inventory{};bool stopped()const{return stop&&stop();}};
+bool writeChunk(TreeState& t,const std::vector<unsigned char>& b){for(std::size_t i=0;i<t.window.slots.size();++i)if(t.window.slots[i]==b){unsigned char kind=2;return writeAll(t.bundle,&kind,1)&&number(t.bundle,i);}std::vector<unsigned char> z(compressBound(static_cast<uLong>(b.size())));uLongf n=z.size();if(compress2(z.data(),&n,b.data(),static_cast<uLong>(b.size()),Z_BEST_SPEED)!=Z_OK)return false;const bool compressed=n<b.size();unsigned char kind=compressed?1:0;const bool ok=writeAll(t.bundle,&kind,1)&&number(t.bundle,compressed?n:b.size())&&writeAll(t.bundle,compressed?z.data():b.data(),compressed?n:b.size());OPENSSL_cleanse(z.data(),z.size());if(ok)t.window.add(b);return ok;}
+bool packTree(TreeState& t,int fd,const std::string& prefix,unsigned depth){struct stat before{},after{};if(depth>32||!dirInfo(fd,before)||before.st_dev!=t.dev||t.stopped())return false;DirStream ds(fd);if(!ds.p)return false;std::vector<std::string> names;errno=0;while(auto* e=readdir(ds.p)){std::string n=e->d_name;if(n=="."||n=="..")continue;if(!treePart(n)||names.size()>=entryCap)return false;names.push_back(n);errno=0;}if(errno)return false;std::sort(names.begin(),names.end());for(const auto& n:names){if(t.stopped()||++t.entries>entryCap)return false;const auto path=prefix.empty()?n:prefix+"/"+n;if(path.size()>2048)return false;struct stat st{},live{};if(fstatat(fd,n.c_str(),&st,AT_SYMLINK_NOFOLLOW)||st.st_uid!=getuid()||st.st_dev!=t.dev||(st.st_mode&0022)||(st.st_dev==t.key.st_dev&&st.st_ino==t.key.st_ino)||(!S_ISDIR(st.st_mode)&&!S_ISREG(st.st_mode)))return false;const bool isDir=S_ISDIR(st.st_mode);if(!isDir&&(st.st_nlink!=1||st.st_size<0||static_cast<std::uint64_t>(st.st_size)>treeCap-t.total))return false;Fd child(openat(fd,n.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC|(isDir?O_DIRECTORY:0)));if(child.n<0||fstat(child.n,&live)||!same(live,st))return false;t.inventory.emplace_back(path,st);unsigned char kind=isDir?1:2;if(!writeAll(t.bundle,&kind,1)||!number(t.bundle,path.size())||!writeAll(t.bundle,reinterpret_cast<const unsigned char*>(path.data()),path.size()))return false;if(isDir){if(!packTree(t,child.n,path,depth+1))return false;}else{auto left=static_cast<std::uint64_t>(st.st_size);t.total+=left;if(!number(t.bundle,left))return false;while(left){if(t.stopped())return false;std::vector<unsigned char> b(static_cast<std::size_t>(std::min<std::uint64_t>(left,chunkSize)));const bool ok=readAll(child.n,b.data(),b.size())&&writeChunk(t,b);left-=b.size();OPENSSL_cleanse(b.data(),b.size());if(!ok)return false;}if(!atEnd(child.n))return false;}if(fstat(child.n,&live)||fstatat(fd,n.c_str(),&after,AT_SYMLINK_NOFOLLOW)||!same(live,st)||!same(live,after))return false;}
+return !fstat(fd,&after)&&same(before,after);}
+// Resolve only a child path relative to the new, private restore root.
+std::unique_ptr<Parent> treeParent(int root,std::string_view s,bool privateOnly=true){Fd d(dup(root));if(d.n<0||s.empty()||s.size()>2048)return {};for(unsigned i=0;i<33;++i){auto slash=s.find('/');auto part=s.substr(0,slash);if(!treePart(part))return {};std::string p(part);if(slash==s.npos)return std::make_unique<Parent>(Parent{std::move(d),p});Fd next(openat(d.n,p.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));struct stat st{};if(next.n<0||(privateOnly?!privateDir(next.n):!dirInfo(next.n,st)))return {};d=std::move(next);s.remove_prefix(slash+1);}return {};}
+bool unchangedTree(TreeState& t,int root){for(const auto& e:t.inventory){if(t.stopped())return false;auto p=treeParent(root,e.first,false);struct stat now{};if(!p||fstatat(p->dir.n,p->leaf.c_str(),&now,AT_SYMLINK_NOFOLLOW)||!same(now,e.second))return false;}return true;}
+bool readChunk(TreeState& t,std::size_t size,std::vector<unsigned char>& b){unsigned char kind=0;std::uint64_t n=0;if(!readAll(t.bundle,&kind,1)||!number(t.bundle,n,true))return false;if(kind==2){if(n>=t.window.slots.size()||t.window.slots[n].size()!=size)return false;b=t.window.slots[n];return true;}if(n==0||n>chunkSize||kind>1)return false;b.resize(size);if(kind==0){if(n!=size||!readAll(t.bundle,b.data(),size))return false;}else{if(n>=size)return false;std::vector<unsigned char> z(static_cast<std::size_t>(n));if(!readAll(t.bundle,z.data(),z.size()))return false;uLongf len=size;uLong consumed=static_cast<uLong>(n);auto rc=uncompress2(b.data(),&len,z.data(),&consumed);OPENSSL_cleanse(z.data(),z.size());if(rc!=Z_OK||len!=size||consumed!=n)return false;}t.window.add(b);return true;}
+bool unpackTree(TreeState& t,int root){if(lseek(t.bundle,0,SEEK_SET)<0)return false;std::array<unsigned char,8> h{};if(!readAll(t.bundle,h.data(),h.size())||h!=treeMagic)return false;for(;;){unsigned char kind=0;if(t.stopped()||!readAll(t.bundle,&kind,1))return false;if(kind==0)return atEnd(t.bundle)&&!fsync(root);if((kind!=1&&kind!=2)||++t.entries>entryCap)return false;std::uint64_t n=0;if(!number(t.bundle,n,true)||n==0||n>2048)return false;std::string path(static_cast<std::size_t>(n),'\0');if(!readAll(t.bundle,reinterpret_cast<unsigned char*>(path.data()),path.size()))return false;auto p=treeParent(root,path);if(!p||!absent(*p))return false;if(kind==1){if(mkdirat(p->dir.n,p->leaf.c_str(),0700)||fsync(p->dir.n))return false;continue;}if(!number(t.bundle,n,true)||n>treeCap-t.total)return false;t.total+=n;Fd f(openat(p->dir.n,p->leaf.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600));if(f.n<0)return false;while(n){if(t.stopped())return false;auto size=static_cast<std::size_t>(std::min<std::uint64_t>(n,chunkSize));std::vector<unsigned char>b;bool ok=readChunk(t,size,b)&&writeAll(f.n,b.data(),b.size());OPENSSL_cleanse(b.data(),b.size());if(!ok)return false;n-=size;}if(fsync(f.n)||fsync(p->dir.n))return false;}}
+// Only a newly created private staging tree is cleaned up, by descriptor, never a user path.
+void clearTree(int fd,unsigned depth){if(depth>33)return;DirStream ds(fd);if(!ds.p)return;while(auto* e=readdir(ds.p)){std::string n=e->d_name;if(n=="."||n=="..")continue;Fd child(openat(fd,n.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));if(child.n>=0){clearTree(child.n,depth+1);unlinkat(fd,n.c_str(),AT_REMOVEDIR);}else unlinkat(fd,n.c_str(),0);}}
+struct TreeStage{const Parent& dest;std::string name;Fd fd;bool committed=false;explicit TreeStage(const Parent& p):dest(p){}~TreeStage(){if(!committed&&fd.n>=0){struct stat a{},b{};if(!fstat(fd.n,&a)&&!fstatat(dest.dir.n,name.c_str(),&b,AT_SYMLINK_NOFOLLOW)&&a.st_dev==b.st_dev&&a.st_ino==b.st_ino){clearTree(fd.n,0);unlinkat(dest.dir.n,name.c_str(),AT_REMOVEDIR);}}}bool make(){std::array<unsigned char,16>b{};if(RAND_bytes(b.data(),b.size())!=1)return false;const char* digits="0123456789abcdef";name=".syspulse-tree-";for(auto c:b){name+=digits[c>>4];name+=digits[c&15];}if(mkdirat(dest.dir.n,name.c_str(),0700))return false;fd=Fd(openat(dest.dir.n,name.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));return fd.n>=0&&privateDir(fd.n);}bool publishTree(){struct stat a{},b{};if(!privateDir(dest.dir.n)||!absent(dest)||fstat(fd.n,&a)||fstatat(dest.dir.n,name.c_str(),&b,AT_SYMLINK_NOFOLLOW)||!same(a,b)||fsync(fd.n))return false;if(syscall(SYS_renameat2,dest.dir.n,name.c_str(),dest.dir.n,dest.leaf.c_str(),RENAME_NOREPLACE))return false;committed=true;return fsync(dest.dir.n)==0;}};
 }
 #endif
 int runCloudBackup(CloudBackupAction action,const std::string& source,const std::string& key,const std::string& dest,std::istream& in,std::ostream& out,const std::function<bool()>& cancelled){
@@ -91,6 +120,28 @@ int runCloudBackup(CloudBackupAction action,const std::string& source,const std:
     out<<(seal?"Verified authenticated encrypted snapshot published. No network used.":verify?"Archive authentication verified. No plaintext published.":"Authenticated recovery file published. No live overwrite.")<<'\n';return 0;
 #else
     (void)action;(void)source;(void)key;(void)dest;(void)in;(void)cancelled;out<<"Cloud backup foundation unavailable on this OS.\n";return 4;
+#endif
+}
+
+
+int runCloudTree(bool seal,const std::string& source,const std::string& key,const std::string& dest,std::istream& in,std::ostream& out,const std::function<bool()>& cancelled){
+#if defined(__linux__)
+    auto refuse=[&]{out<<"Directory backup refused or not verified; no successful publication claimed.\n";return 4;};
+    if(!ordinary()||(cancelled&&cancelled()))return refuse();
+    auto kp=parent(key),sp=parent(source),dp=parent(dest);if(!kp||!sp||!dp||!privateDir(kp->dir.n)||!privateDir(dp->dir.n)||!absent(*dp))return refuse();
+    struct stat ks{},ss{};Key secret;auto kf=input(*kp,ks,32);if(kf.n<0||(ks.st_mode&0777)!=0600||ks.st_size!=32||!readAll(kf.n,secret.bytes.data(),32)||!atEnd(kf.n)||!stable(kf.n,*kp,ks))return refuse();
+    Fd src=seal?Fd(openat(sp->dir.n,sp->leaf.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)):input(*sp,ss,cap+44);
+    if(src.n<0)return refuse();
+    if(seal){if(!dirInfo(src.n,ss)||ancestor(kp->dir.n,ss)||ancestor(dp->dir.n,ss))return refuse();}else if(ks.st_ino==ss.st_ino&&ks.st_dev==ss.st_dev)return refuse();
+    out<<(seal?"Encrypt selected directory tree (non-hidden regular files only; hidden, unsafe, special or changing entries refuse the whole backup). Type SEAL TREE\n":"Restore authenticated directory archive to a NEW private directory; no overwrite. Type RESTORE TREE\n")<<std::flush;
+    std::string answer;if(!std::getline(in,answer)||answer!=(seal?"SEAL TREE":"RESTORE TREE")||(cancelled&&cancelled()))return 2;
+    Fd bundle(openat(dp->dir.n,".",O_TMPFILE|O_RDWR|O_CLOEXEC,0600));if(bundle.n<0)return refuse();Hash digest{},check{};
+    TreeState t{bundle.n,ss.st_dev,0,0,{},cancelled,ks,{}};
+    if(seal){unsigned char end=0;if(!writeAll(bundle.n,treeMagic.data(),treeMagic.size())||!packTree(t,src.n,"",0)||!writeAll(bundle.n,&end,1))return refuse();struct stat bs{};if(fstat(bundle.n,&bs)||bs.st_size<0||static_cast<std::uint64_t>(bs.st_size)>cap)return refuse();auto enc=staging(*dp);if(enc.n<0||!crypt(bundle.n,enc.n,secret,static_cast<std::uint64_t>(bs.st_size),true,digest,cancelled)||!crypt(enc.n,-1,secret,static_cast<std::uint64_t>(bs.st_size)+44,false,check,cancelled)||CRYPTO_memcmp(digest.data(),check.data(),digest.size())||!unchangedTree(t,src.n)||!stable(src.n,*sp,ss)||!stable(kf.n,*kp,ks)||(cancelled&&cancelled())||!publish(*dp,enc.n))return refuse();}
+    else{if(!crypt(src.n,bundle.n,secret,static_cast<std::uint64_t>(ss.st_size),false,digest,cancelled)||!stable(src.n,*sp,ss)||!stable(kf.n,*kp,ks))return refuse();TreeStage stage(*dp);if(!stage.make()||!unpackTree(t,stage.fd.n)||!stable(src.n,*sp,ss)||!stable(kf.n,*kp,ks)||(cancelled&&cancelled())||!stage.publishTree())return refuse();}
+    out<<"Verified directory "<<(seal?"archive":"restoration")<<": "<<t.entries<<" entries, "<<t.total<<" logical bytes. Metadata reset to private permissions; no network used.\n";return 0;
+#else
+    (void)seal;(void)source;(void)key;(void)dest;(void)in;(void)cancelled;out<<"Unavailable on this OS.\n";return 4;
 #endif
 }
 
@@ -160,6 +211,19 @@ bool cloudRemoteProvider(std::string_view data,std::string_view alias){
     (void)data;(void)alias;return false;
 #endif
 }
+int runCloudAccountCheck(const std::string& config,const std::string& remote,std::istream& in,std::ostream& out,const std::function<bool()>& cancelled){
+#if defined(__linux__)
+    if(!ordinary()||!validCloudRemote(remote)||!trusted("/usr/bin/rclone")||!trusted("/usr/bin/secret-tool")||!configPrivate(config)){out<<"Account check requires trusted rclone, Secret Service, private encrypted configuration and named folder.\n";return 4;}
+    const auto alias=remote.substr(0,remote.find(':'));out<<"Check the explicitly configured account type and current free quota; provider may refresh authorization. No backup is uploaded. Type CHECK ACCOUNT\n"<<std::flush;std::string answer;if(!std::getline(in,answer)||answer!="CHECK ACCOUNT"||(cancelled&&cancelled()))return 2;
+    const std::vector<std::string> base{"--config",config,"--ask-password=false","--password-command","/usr/bin/secret-tool lookup application syspulse-cloud profile "+alias,"--retries","1","--low-level-retries","2","--contimeout","15s","--timeout","60s","--transfers","1","--checkers","1"};
+    std::string data;auto collect=[&](const unsigned char* p,std::size_t n){if(n>65536-data.size())return false;data.append(reinterpret_cast<const char*>(p),n);return true;};auto call=[&](std::vector<std::string> a){if(!configPrivate(config))return false;a.insert(a.end(),base.begin(),base.end());return rclone(std::move(a),collect,cancelled);};
+    if(!call({"listremotes","--long"})||!providerListingImpl(data,alias)){out<<"Encrypted config unlock or approved direct-provider discovery failed.\n";return 4;}
+    data.clear();if(!call({"about",alias+":","--json"})){out<<"Provider quota query failed; verify login, keyring and connectivity.\n";return 4;}auto quota=parseJson(data);json_object* free=nullptr;if(!quota||!json_object_object_get_ex(quota.get(),"free",&free)||!json_object_is_type(free,json_type_int)||json_object_get_int64(free)<0){out<<"Provider free quota unavailable; no upload admitted.\n";return 4;}
+    out<<"Account preflight passed; current reported free bytes: "<<json_object_get_int64(free)<<". Account identity and restore not yet independently qualified.\n";return 0;
+#else
+    (void)config;(void)remote;(void)in;(void)out;(void)cancelled;return 4;
+#endif
+}
 int runCloudTransfer(bool upload,const std::string& file,const std::string& key,const std::string& config,const std::string& remote,const std::string& expected,std::istream& in,std::ostream& out,const std::function<bool()>& cancelled){
 #if defined(__linux__)
     auto refuse=[&]{out<<"Cloud transfer not verified. Keep local backup; any remote partial object must be reviewed, never automatically deleted.\n";return 4;};
@@ -186,5 +250,42 @@ int runCloudTransfer(bool upload,const std::string& file,const std::string& key,
     (void)upload;(void)file;(void)key;(void)config;(void)remote;(void)expected;(void)in;(void)cancelled;out<<"Unavailable on this OS.\n";return 4;
 #endif
 }
-std::string cloudBackupReadiness(){return "User-owned cloud backup foundation: local encrypted file snapshots and new-file recovery. Experimental direct Google Drive, Dropbox and pCloud transport requires preconfigured encrypted rclone and Secret Service; no live provider qualified. Sync.com and Proton Drive not enabled. No Central Backup Vault dependency. No automatic scheduling or account setup in this build.";}
+#if defined(__linux__)
+namespace {
+struct LocalProfile{std::string source,key,workspace;std::uint64_t hours=0;std::array<std::uint64_t,6> identity{};std::string keyHash{};};
+bool decimal(std::string_view s,std::uint64_t& x){if(s.empty()||s.size()>20)return false;x=0;for(char c:s){if(c<'0'||c>'9'||x>(UINT64_MAX-static_cast<unsigned>(c-'0'))/10)return false;x=x*10+static_cast<unsigned>(c-'0');}return true;}
+std::string identityText(const LocalProfile& p){std::string s;for(auto x:p.identity)s+=std::to_string(x)+"\n";return s;}
+std::string profileText(const LocalProfile& p){return "SPPROFILE1\n"+p.source+"\n"+p.key+"\n"+p.workspace+"\n"+std::to_string(p.hours)+"\n"+identityText(p)+p.keyHash+"\n";}
+bool parseProfile(const std::string& s,LocalProfile& p){std::istringstream in(s);std::string line;if(!std::getline(in,line)||line!="SPPROFILE1"||!std::getline(in,p.source)||!std::getline(in,p.key)||!std::getline(in,p.workspace)||!std::getline(in,line)||!decimal(line,p.hours)||p.hours<1||p.hours>168)return false;for(auto& x:p.identity)if(!std::getline(in,line)||!decimal(line,x))return false;return std::getline(in,p.keyHash)&&validHash(p.keyHash)&&in.peek()==std::char_traits<char>::eof()&&profileText(p)==s;}
+bool profileIdentity(LocalProfile& p,const Parent& pp,bool enroll){auto s=parent(p.source),k=parent(p.key),w=parent(p.workspace);if(!s||!k||!w||!privateDir(k->dir.n))return false;Fd sf(openat(s->dir.n,s->leaf.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)),wf(openat(w->dir.n,w->leaf.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));struct stat ss{},ws{},ks{};auto kf=input(*k,ks,32);if(sf.n<0||wf.n<0||kf.n<0||ks.st_size!=32||(ks.st_mode&0777)!=0600||!dirInfo(sf.n,ss)||!privateDir(wf.n)||fstat(wf.n,&ws)||ancestor(k->dir.n,ss)||ancestor(wf.n,ss)||ancestor(pp.dir.n,ss))return false;std::array<std::uint64_t,6> ids{static_cast<std::uint64_t>(ss.st_dev),static_cast<std::uint64_t>(ss.st_ino),static_cast<std::uint64_t>(ks.st_dev),static_cast<std::uint64_t>(ks.st_ino),static_cast<std::uint64_t>(ws.st_dev),static_cast<std::uint64_t>(ws.st_ino)};const auto keyHash=digestFile(kf.n,32);if(!validHash(keyHash)||!stable(kf.n,*k,ks))return false;if(enroll){p.identity=ids;p.keyHash=keyHash;}return ids==p.identity&&keyHash==p.keyHash;}
+std::string boundedText(int fd,off_t n){if(n<=0||n>16384)return {};std::string s(static_cast<std::size_t>(n),'\0');if(lseek(fd,0,SEEK_SET)<0||!readAll(fd,reinterpret_cast<unsigned char*>(s.data()),s.size())||!atEnd(fd))return {};return s;}
+bool newText(const Parent& p,const std::string& s){auto f=staging(p);return f.n>=0&&writeAll(f.n,reinterpret_cast<const unsigned char*>(s.data()),s.size())&&publish(p,f.n);}
+struct LocalReceipt{std::uint64_t epoch=0;std::string object,hash;};
+bool parseReceipt(const std::string& s,LocalReceipt& r){std::istringstream in(s);std::string line;if(!std::getline(in,line)||line!="SPRECEIPT1"||!std::getline(in,line)||!decimal(line,r.epoch)||!r.epoch||!std::getline(in,r.object)||!std::getline(in,r.hash)||!validHash(r.hash)||in.peek()!=std::char_traits<char>::eof())return false;return r.object.size()==39&&r.object.rfind("sp-",0)==0&&r.object.substr(35)==".spc"&&std::all_of(r.object.begin()+3,r.object.begin()+35,[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});}
+bool lastReceipt(const Parent& pp,LocalReceipt& latest){DirStream ds(pp.dir.n);if(!ds.p)return false;const auto prefix=pp.leaf+".receipt-";unsigned count=0;errno=0;while(auto* e=readdir(ds.p)){std::string name=e->d_name;if(name.rfind(prefix,0)!=0){errno=0;continue;}if(++count>4096)return false;Parent p{Fd(dup(pp.dir.n)),name};struct stat st{};auto f=input(p,st,16384);LocalReceipt r;if(f.n<0||(st.st_mode&0777)!=0600||!parseReceipt(boundedText(f.n,st.st_size),r)||!stable(f.n,p,st))return false;if(r.epoch>latest.epoch)latest=r;else if(r.epoch==latest.epoch)return false;errno=0;}return errno==0;}
+bool verifiedLocalReceipt(const LocalProfile& p,const LocalReceipt& r,const std::function<bool()>& stop){auto a=parent(p.workspace+"/"+r.object);if(!a)return false;struct stat st{};auto fd=input(*a,st,cap+44);if(fd.n<0||digestFile(fd.n,static_cast<std::uint64_t>(st.st_size))!=r.hash||!stable(fd.n,*a,st))return false;std::istringstream yes("VERIFY FILE\n");std::ostringstream hidden;return runCloudBackup(CloudBackupAction::Verify,p.workspace+"/"+r.object,p.key,"",yes,hidden,stop)==0;}
+}
+#endif
+int createCloudLocalProfile(const std::string& path,const std::string& source,const std::string& key,const std::string& workspace,const std::string& hours,std::istream& in,std::ostream& out){
+#if defined(__linux__)
+    LocalProfile p{source,key,workspace,0,{},{}};auto pp=parent(path);if(!ordinary()||!pp||!privateDir(pp->dir.n)||!treePart(pp->leaf)||pp->leaf.size()>64||!absent(*pp)||!decimal(hours,p.hours)||p.hours<1||p.hours>168||!profileIdentity(p,*pp,true))return 4;
+    out<<"Authorize recurring LOCAL encrypted directory backups only (no cloud upload). Source: "<<source<<"\nDestination: "<<workspace<<"\nInterval hours: "<<p.hours<<"\nType ENABLE LOCAL BACKUP\n"<<std::flush;std::string yes;if(!std::getline(in,yes)||yes!="ENABLE LOCAL BACKUP")return 2;if(!profileIdentity(p,*pp,false)||!newText(*pp,profileText(p)))return 4;out<<"Local backup profile saved; invoke the due-check runner from an explicitly configured user timer. No timer installed.\n";return 0;
+#else
+    (void)path;(void)source;(void)key;(void)workspace;(void)hours;(void)in;(void)out;return 4;
+#endif
+}
+int runCloudLocalProfile(const std::string& path,std::ostream& out,const std::function<bool()>& stop){
+#if defined(__linux__)
+    auto refuse=[&]{out<<"Local profile not completed; preserve prior archives and receipts.\n";return 4;};
+    auto pp=parent(path);if(!ordinary()||!pp||!privateDir(pp->dir.n)||!treePart(pp->leaf)||pp->leaf.size()>64)return refuse();struct stat st{};auto lock=input(*pp,st,16384);if(lock.n<0||(st.st_mode&0777)!=0600||flock(lock.n,LOCK_EX|LOCK_NB))return refuse();LocalProfile p;if(!parseProfile(boundedText(lock.n,st.st_size),p)||!stable(lock.n,*pp,st)||!profileIdentity(p,*pp,false))return refuse();
+    LocalReceipt last;if(!lastReceipt(*pp,last))return refuse();const auto now=std::time(nullptr);if(now<=0||last.epoch>static_cast<std::uint64_t>(now))return refuse();if(last.epoch){if(!verifiedLocalReceipt(p,last,stop))return refuse();if(static_cast<std::uint64_t>(now)-last.epoch<p.hours*3600){out<<"Not due: last local backup independently authenticated.\n";return 0;}}
+    if(stop&&stop())return refuse();
+    std::array<unsigned char,16>b{};if(RAND_bytes(b.data(),b.size())!=1)return refuse();const auto id=hex(b.data(),b.size());const auto object="sp-"+id+".spc";const auto archive=p.workspace+"/"+object;std::istringstream yes("SEAL TREE\n");std::ostringstream hidden;if(runCloudTree(true,p.source,p.key,archive,yes,hidden,stop)!=0||!stable(lock.n,*pp,st)||!profileIdentity(p,*pp,false))return refuse();
+    auto ap=parent(archive);struct stat as{};if(!ap)return refuse();auto af=input(*ap,as,cap+44);if(af.n<0)return refuse();const auto hash=digestFile(af.n,static_cast<std::uint64_t>(as.st_size));const auto finished=std::time(nullptr);LocalReceipt receipt{static_cast<std::uint64_t>(finished),object,hash};if(finished<now||hash.empty()||!stable(af.n,*ap,as)||!verifiedLocalReceipt(p,receipt,stop))return refuse();Parent rp{Fd(dup(pp->dir.n)),pp->leaf+".receipt-"+id};if(!newText(rp,"SPRECEIPT1\n"+std::to_string(receipt.epoch)+"\n"+object+"\n"+hash+"\n"))return refuse();out<<"Scheduled local archive authenticated and append-only receipt recorded. No network used.\n";return 0;
+#else
+    (void)path;(void)out;(void)stop;return 4;
+#endif
+}
+
+std::string cloudBackupReadiness(){return "User-owned cloud backup foundation: local encrypted file and bounded compressed/deduplicated directory snapshots and new-file/tree recovery. Experimental direct Google Drive, Dropbox and pCloud transport requires preconfigured encrypted rclone and Secret Service; no live provider qualified. Sync.com and Proton Drive not enabled. No Central Backup Vault dependency. Local due-check profile runner available; no automatic timer installation, cloud scheduling or account setup in this build.";}
 }

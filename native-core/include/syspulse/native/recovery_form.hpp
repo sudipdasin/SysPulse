@@ -6,7 +6,7 @@
 #include <functional>
 #include <string>
 namespace syspulse::native {
-enum class RecoveryRoute { Initramfs, DriverIndexes, GrubRescue, OfflineImage, BootArtifact, BackupImage, RestoreImage, ApplyImageTransaction, RecoverImageTransaction, CloudKey, CloudSeal, CloudRestore, CloudVerify, CloudUpload, CloudFetch };
+enum class RecoveryRoute { Initramfs, DriverIndexes, GrubRescue, OfflineImage, BootArtifact, BackupImage, RestoreImage, ApplyImageTransaction, RecoverImageTransaction, CloudKey, CloudSeal, CloudRestore, CloudVerify, CloudUpload, CloudFetch, CloudSealTree, CloudRestoreTree, CloudAccountCheck };
 struct RecoveryForm {
     RecoveryRoute route{RecoveryRoute::Initramfs};
     std::array<std::string,7> values{};
