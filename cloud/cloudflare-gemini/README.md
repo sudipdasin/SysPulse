@@ -26,3 +26,6 @@ The live review gateway now includes pinned Cloudflare Llama 3.3 70B via Workers
 
 ## R105 exact-source staging — 2026-12-04
 The local 22-test suite passes and all multi-provider votes now require typed relevance; zero/one-vote synthesis only corroborates mandatory native priorities. Exact source SHA-256 `d174f39daaca360cb1c008cbb59cf85bdbf8f28ba2740d6fa0322d75f572a3ed` staged as version 22 (`46392aa8-be58-4b67-a5af-5e5a24458435`), not deployed. The older R97 review version remains active; shared quota verified exhausted 10/10 for 2026-12-04 UTC. See [reconciliation record](../../docs/NATIVE_R105_CANONICAL_RECONCILIATION.md). Do not deploy historical setup, reset quota, or claim live qualification.
+
+## R112 harness hardening and UTC rollover observation
+R112 replaces stale qualification fixtures and restricts inference attempts; 45 local gateway/harness tests passed. On 2026-12-05 00:20 UTC the previous day ledger remained 10/10; the UTC day has advanced but actual next reservation and inference are not qualified. Version 22 remains staged. See [R112 reconciliation](../../docs/NATIVE_R112_CRITICAL_RECONCILIATION.md).

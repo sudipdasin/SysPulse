@@ -18,7 +18,12 @@ int main(){DeviceSample a,b;a.time=Sample::Clock::now();b.time=a.time+std::chron
     auto disk=[&](const std::string& name,const std::string& stats){auto dir=block/name;fs::create_directories(dir);put(dir/"diskseq","1\n");put(dir/"stat",stats);};
     auto network=[&](const std::string& name,const std::string& rx){auto dir=net/name;fs::create_directories(dir/"statistics");put(dir/"ifindex","2\n");put(dir/"iflink","2\n");put(dir/"statistics/rx_bytes",rx);put(dir/"statistics/tx_bytes","5\n");};
     const auto stat="0 0 12 0 0 0 14 0 0 0 0\n";disk("sda",stat);disk("malformed","0 0 18446744073709551616 0 0 0 1 0 0 0 0\n");network("eth0","10\n");network("bad","10 junk\n");
-    auto capture=[&]{return detail::captureDevicesAt(block.string()+"/",net.string()+"/");};auto fixture=capture();check(fixture.counters.size()==2&&!fixture.truncated,"strict numeric parsing");check(fixture.counters[0].read==12&&fixture.counters[0].write==14&&fixture.counters[1].read==10,"exact fields");
+    auto capture=[&]{return detail::captureDevicesAt(block.string()+"/",net.string()+"/");};auto fixture=capture();check(fixture.counters.size()==2&&fixture.truncated,"strict numeric parsing and incomplete inventory");check(fixture.counters[0].read==12&&fixture.counters[0].write==14&&fixture.counters[1].read==10,"exact fields");
+    fs::remove_all(block/"malformed");fs::remove_all(net/"bad");fixture=capture();check(!fixture.truncated&&fixture.counters.size()==2,"complete inventory");
+    disk("extra-valid",std::string(stat)+" 1 2 3 4 5 6\n");fixture=capture();check(!fixture.truncated&&fixture.counters.size()==3,"valid appended kernel counters");
+    disk("extra-bad",std::string(stat)+" junk\n");fixture=capture();check(fixture.truncated&&fixture.counters.size()==3,"malformed appended fields are incomplete");
+    fs::remove_all(block/"extra-valid");fs::remove_all(block/"extra-bad");fs::remove(net/"eth0"/"statistics"/"rx_bytes");fixture=capture();check(fixture.truncated&&fixture.counters.size()==1,"unreadable device marked incomplete");network("eth0","10\n");
+    auto unavailable=detail::captureDevicesAt((root/"missing").string()+"/",net.string()+"/");check(unavailable.truncated&&unavailable.counters.size()==1,"missing class preserves remaining class");
     for(int i=0;i<260;++i)disk("disk"+std::to_string(i),stat);
     fixture=capture();check(fixture.truncated&&fixture.counters.size()==256,"bounded disk pressure");check(fixture.counters.back().kind==DeviceKind::Network,"network survives disk pressure");
     for(int i=0;i<260;++i)network("net"+std::to_string(i),"10\n");

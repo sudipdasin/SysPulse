@@ -36,6 +36,37 @@ int main(){
  auto current=t+step;std::uint64_t delay=step*2;
  for(unsigned i=0;i<10;++i){ck(!beginOnlineAttemptAt(d,3,current+delay-1),"adaptive lower boundary");current+=delay;auto b=beginOnlineAttemptAt(d,3,current);ck(b.has_value(),"adaptive exact boundary");ck(!finishOnlineAttemptAt(d,*a,true),"stale result denied");a=b;delay=std::min<std::uint64_t>(14400000000000ULL,delay*2);}
  ck(finishOnlineAttemptAt(d,*a,true),"exact success");ck(!beginOnlineAttemptAt(d,3,current+step-1),"base minimum retained");auto reset=beginOnlineAttemptAt(d,3,current+step);ck(reset.has_value(),"success resets delay");ck(finishOnlineAttemptAt(d,*reset,true),"reset completion");
- ck(!finishOnlineAttemptAt(d,{7,t},true),"unknown slot");
+ ck(!finishOnlineAttemptAt(d,{7,t,0,0},true),"unknown slot");
+ // Shared Cloudflare quota state across both routes and process restarts.
+ using syspulse::native::detail::finishGatewayQuotaAt;
+ constexpr std::uint64_t ns=1000000000ULL,day=86400;
+ const auto qtime=current+step*2;
+ auto q=beginOnlineAttemptAt(d,4,qtime);ck(q.has_value(),"gateway trial");
+ auto inflight=beginOnlineAttemptAt(d,5,qtime);ck(inflight.has_value(),"independent in-flight attempt");
+ ck(!finishGatewayQuotaAt(d,*q,qtime-1,day-20),"reversed monotonic time");
+ ck(!finishGatewayQuotaAt(d,*q,qtime+121*ns,day-20),"stale response timeout");
+ ck(finishGatewayQuotaAt(d,*q,qtime+ns,day-20),"typed quota receipt persisted");
+ ck(!finishGatewayQuotaAt(d,*q,qtime+2*ns,day-20),"quota replay rejected");
+ ck(finishOnlineAttemptAt(d,*inflight,true),"in-flight success cannot clear shared quota");
+ ck(!beginOnlineAttemptAt(d,5,qtime+25*ns),"shared block across synthesis route");
+ ck(!beginOnlineAttemptAt(d,4,qtime+step-1),"base spacing retained at UTC boundary");
+ auto fresh=beginOnlineAttemptAt(d,4,qtime+step);ck(fresh.has_value(),"automatic next consented attempt after renewal");
+ ck(finishOnlineAttemptAt(d,*fresh,true),"valid response resets failures");
+ auto secondTrial=beginOnlineAttemptAt(d,5,qtime+step);ck(secondTrial.has_value(),"synthesis resumes independently");
+ ck(finishGatewayQuotaAt(d,*secondTrial,qtime+step+ns,day+100),"midday quota block");
+ const auto end=qtime+step+901*ns;
+ ck(!beginOnlineAttemptAt(d,4,end-1),"bounded 15-minute shared recheck");
+ auto independent=beginOnlineAttemptAt(d,1,end-1);ck(independent.has_value()==false,"preexisting unsafe file still refused");
+ auto other=beginOnlineAttemptAt(d,6,end-1);ck(other.has_value(),"unrelated provider unaffected by shared quota");ck(!finishGatewayQuotaAt(d,*other,end-1,day+100),"non-gateway cannot set shared quota");ck(finishOnlineAttemptAt(d,*other,true),"ordinary other-provider success");
+ const auto child=fork();ck(child>=0,"fresh process");if(child==0){int fd=open(folder,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);auto attempt=beginOnlineAttemptAt(fd,5,end);_exit(attempt&&finishOnlineAttemptAt(fd,*attempt,true)?0:1);}int status{};ck(waitpid(child,&status,0)==child&&WIFEXITED(status)&&WEXITSTATUS(status)==0,"automatic recovery across process restart");
+ ck(!beginOnlineAttemptAt(d,5,end+step-1),"recovery is rate limited");
+ ck(unlinkat(d,"gateway-quota.stamp",0)==0,"remove quota test fixture");
+ ck(symlinkat("tier-4.stamp",d,"gateway-quota.stamp")==0,"malicious quota symlink");
+ ck(!beginOnlineAttemptAt(d,4,end+step),"unsafe quota record fails closed");ck(unlinkat(d,"gateway-quota.stamp",0)==0,"remove symlink");
+ int bad=openat(d,"gateway-quota.stamp",O_WRONLY|O_CREAT|O_EXCL,0600);ck(bad>=0,"torn quota fixture");ck(write(bad,"bad",3)==3,"torn quota bytes");close(bad);ck(!beginOnlineAttemptAt(d,5,end+step),"torn quota record fails closed");ck(unlinkat(d,"gateway-quota.stamp",0)==0,"remove torn fixture");
+ char secondDir[]="/tmp/syspulse-cooldown-other-XXXXXX";ck(mkdtemp(secondDir)!=nullptr,"second fixture");int otherFd=open(secondDir,O_RDONLY|O_DIRECTORY|O_CLOEXEC);ck(otherFd>=0,"second directory");
+ const auto stamp=end+step*4;auto origin=beginOnlineAttemptAt(d,4,stamp),replacement=beginOnlineAttemptAt(otherFd,4,stamp);ck(origin&&replacement,"same time independent reservations");
+ ck(!finishOnlineAttemptAt(otherFd,*origin,true),"foreign directory completion rejected");ck(!finishGatewayQuotaAt(otherFd,*origin,stamp+1,day+100),"foreign quota completion rejected");
+ ck(finishOnlineAttemptAt(otherFd,*replacement,true),"replacement retains own pending attempt");ck(finishOnlineAttemptAt(d,*origin,true),"origin completion valid");close(otherFd);std::filesystem::remove_all(secondDir);
  close(d);std::filesystem::remove_all(folder);std::cout<<count<<" cooldown checks passed\n";
 }

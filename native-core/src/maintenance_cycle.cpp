@@ -26,7 +26,7 @@ MaintenanceCycleState executeMaintenanceCycle(std::istream& in,std::ostream& out
   if(!s.safe())return finish(S::Refused,"Storage unsafe or unknown; repair refused. Protect data first.");
   out<<"Type ONLINE for public research and sanitized evidence to AI services (IP/requests may be retained or used for training), LOCAL for local-only diagnosis, or cancel: "<<std::flush;
   auto consent=answer(in);if(!consent||(*consent!="ONLINE"&&*consent!="LOCAL"))return finish(S::Refused,"Cancelled before backup or mutation.");
-  if(*consent=="ONLINE"){log("Online advisory evidence only; no model can authorize a write.");log(bounded(s.diagnose(true)));}
+  if(*consent=="ONLINE"){log("Online advisory evidence only; no model can authorize a write.");try{log(bounded(s.diagnose(true)));}catch(...){log("Optional online diagnosis unavailable; collecting fresh local evidence.");log(bounded(s.diagnose(false)));}}
   if(!s.safe())return finish(S::Refused,"Storage evidence changed; no repair.");
   auto plan=s.review();if(!plan||plan->empty())return finish(S::Refused,"No exact eligible new reversible setting plan. Review recovery/catalog separately.");
   log("Reviewed native plan:\n"+*plan);
@@ -61,7 +61,7 @@ int executeSystemMaintenanceCycle(std::istream& in,std::ostream& out,const Syste
   if(!s.safe()){log("Storage unsafe or unknown. No repair; protect data first.");return 1;}
   out<<"Type ONLINE to send sanitized indicators for AI advisory analysis (services may see IP, retain requests or train on them), LOCAL for local-only, or cancel: "<<std::flush;
   auto a=answer(in);if(!a||(*a!="ONLINE"&&*a!="LOCAL"))return 2;
-  if(*a=="ONLINE")log(bounded(s.diagnose(true)));
+  if(*a=="ONLINE"){try{log(bounded(s.diagnose(true)));}catch(...){log("Optional online diagnosis unavailable; collecting fresh local evidence.");log(bounded(s.diagnose(false)));}}
   out<<"This pass reviews packages and supported failed services separately. Package writes require a fresh verified OS restore point; failure stops and preserves recovery records. No blind live OS rollback. Type BACKUP to create the private app-state backup and proceed to individual reviews: "<<std::flush;
   if(answer(in)!=std::optional<std::string>("BACKUP")||!s.safe())return 2;
   auto backup=s.backup();if(!backup||backup->empty()||!s.safe()){log("Backup or storage verification failed; no mutation.");return 1;}

@@ -13,7 +13,11 @@ output=$(realpath -m -- "$output")
 [[ ! -e "$output" && ! -e "$output.sha256" ]] || { echo "Refusing to overwrite an existing artifact"; exit 1; }
 [[ $(dpkg --print-architecture) == amd64 ]] || { echo 'amd64 required'; exit 1; }
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
-cmake -S "$root" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DSYSPULSE_BUILD_VERSION="$SYSPULSE_PACKAGE_VERSION" -DCMAKE_CXX_FLAGS='-Wall -Wextra -Wpedantic -Werror' -DCMAKE_EXE_LINKER_FLAGS='-static-libstdc++ -static-libgcc'
+# The preview recipe uses the existing pinned gateway by default. Local-only
+# engineering builds can explicitly set SYSPULSE_SYNTHESIS_URL to an empty value.
+# This is not live-provider qualification or production publication approval.
+gateway=${SYSPULSE_SYNTHESIS_URL-https://syspulse-ai-intelligence-r88.sudipdasin.workers.dev/api/synthesize}
+cmake -S "$root" -B "$work/build" -DSYSPULSE_SYNTHESIS_URL="$gateway" -DCMAKE_BUILD_TYPE=Release -DSYSPULSE_BUILD_VERSION="$SYSPULSE_PACKAGE_VERSION" -DCMAKE_CXX_FLAGS='-Wall -Wextra -Wpedantic -Werror' -DCMAKE_EXE_LINKER_FLAGS='-static-libstdc++ -static-libgcc'
 cmake --build "$work/build" -j2
 ctest --test-dir "$work/build" --output-on-failure
 testlist=$(ctest --test-dir "$work/build" -N)

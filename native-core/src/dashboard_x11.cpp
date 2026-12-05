@@ -573,11 +573,11 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
         c.panel(24,153,width-48,height-238);
         const int stepW=(width-92)/2;
         const auto step=[&](int x,int y,const char* name,const char* detail,GuiPage icon){tile(c,{x,y,stepW,48},name,detail,icon);};
-        step(38,167,"1  Intelligent diagnosis","Collect evidence and compare online findings",GuiPage::Overview);
+        step(38,167,"1  Intelligent diagnosis","Local evidence first; online advice optional",GuiPage::Overview);
         step(46+stepW,167,"2  Local checks","Inspect health without online requests",GuiPage::AiRecovery);
         step(38,223,"3  Review repairs","Choose a native recovery action",GuiPage::SystemTools);
         step(46+stepW,223,"4  Verify results","Repeat diagnosis to check current health",GuiPage::Reports);
-        c.text(38,294,fitText(c,"Online research and provider comparison run after consent; no repair authority.",width-76),c.muted);
+        c.text(38,294,fitText(c,"Local diagnosis remains available without online providers; online advice needs consent.",width-76),c.muted);
         c.text(38,318,fitText(c,"Online AI uses fixed diagnostic categories; public research stays separate. No raw logs uploaded.",width-76),c.muted);
         button(c,38,344,stepW,"Save report",false,!ui.busy()&&ui.aiRequest.empty());button(c,46+stepW,344,stepW,"Backup & recovery",false,!ui.busy());
         c.text(38,402,"Evidence and results",c.ink,true);
@@ -870,7 +870,7 @@ int main(int argc,char** argv){
     };
     auto deepDiagnosis=[&](){
         if(ui.busy())return;
-        try{ui.deepReading=std::async(std::launch::async,[]{(void)storageMaintenanceHold();return intelligentDiagnosis();});ui.report="Collecting bounded local diagnostic evidence...\nNo upload or changes.\n";ui.outputPage=0;ui.message="Deep diagnosis running; review evidence and coverage when complete.";}
+        try{ui.deepReading=std::async(std::launch::async,[]{(void)storageMaintenanceHold();return runAdvisoryPipeline(intelligentDiagnosis(),false,{});});ui.report="Collecting bounded local diagnostic evidence...\nNo upload or changes.\n";ui.outputPage=0;ui.message="Deep diagnosis running; review evidence and coverage when complete.";}
         catch(...){ui.message="Diagnostic worker could not start.";}
         dirty=true;
     };

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 using namespace syspulse::native;
 unsigned n{};
 void checkAt(bool b,int line){++n;if(!b){std::cerr<<"failed assertion "<<n<<" at line "<<line<<'\n';std::exit(1);}}
@@ -111,6 +112,11 @@ int main(){
     auto envelope=synthesisRequest(local,five);check(envelope&&envelope->find("/private/path")==envelope->npos&&envelope->find("secret-token")==envelope->npos&&envelope->find("null")!=envelope->npos);
     check(envelope&&validSynthesisEnvelope(*envelope));
     for(auto invalid:{R"({"consent":false,"states":["hold","unknown","unknown","flagged","unknown","unknown","unknown"],"votes":[[3],[3],null,null,null]})",R"({"consent":true,"states":["hold","unknown","unknown","flagged","unknown","unknown","unknown"],"votes":[[3],null,null,null,null]})",R"({"consent":true,"states":["hold","unknown","unknown","flagged","unknown","unknown","unknown"],"votes":[[3,3],[3],null,null,null]})",R"({"consent":true,"states":["hold","unknown","unknown","flagged","unknown","unknown","unknown"],"votes":[[3],[3],null,null,null],"raw":"secret"})",R"({"consent":true,"states":["hold","unknown","unknown","flagged","unknown","unknown","unknown"],"votes":[[7],[3],null,null,null]})"})check(!validSynthesisEnvelope(invalid));
+    check(envelope&&validSynthesisReply(*envelope,R"({"checks":[4],"successfulTiers":4,"advisoryOnly":true})"));
+    check(!validSynthesisReply(*envelope,R"({"checks":[5],"successfulTiers":4,"advisoryOnly":true})"));
+    check(!validSynthesisReply(*envelope,R"({"checks":[4],"successfulTiers":3,"advisoryOnly":true})"));
+    check(!validSynthesisReply(*envelope,R"({"checks":[4],"successfulTiers":4,"advisoryOnly":false})"));
+    check(!validSynthesisReply(*envelope,"malformed"));
     auto synthesized=admitSynthesis(local,five,R"({"checks":[4],"successfulTiers":4,"advisoryOnly":true})");check(synthesized&&synthesized->checks.size()==3);
     auto omitted=admitSynthesis(local,five,R"({"checks":[],"successfulTiers":4,"advisoryOnly":true})");check(omitted&&omitted->checks.size()==2);
     for(auto bad:{R"({"checks":[5],"successfulTiers":4,"advisoryOnly":true})",R"({"checks":[3,3],"successfulTiers":4,"advisoryOnly":true})",R"({"checks":[3],"successfulTiers":5,"advisoryOnly":true})",R"({"checks":[3],"successfulTiers":4,"advisoryOnly":false})",R"({"checks":[3],"successfulTiers":4,"advisoryOnly":true,"command":"sudo"})"})check(!admitSynthesis(local,five,bad));
@@ -223,5 +229,37 @@ int main(){
     trial={};trial.press(0xfffffff0u);trial.release(0x10u);check(trial.longestHoldMs==32);
     std::mt19937 rng(41);for(unsigned i=0;i<10000;++i){std::string s;for(unsigned j=0,len=rng()%100;j<len;++j)s+=char(rng()%256);auto z=pointerInteger(s);check(!z||*z>=0);check(pointerDevices(s).size()<=16);check(inputUpdateHistory(s).size()<=16);(void)pointerProperties(s);(void)inputLogSignals(s);}
     check(std::string(diagnosticResearchUrl()).find("https://www.google.com/search?q=")==0);
+    // Production orchestration with all five provider-availability combinations.
+    // No network calls, privileged mutations or hidden retries in these fixtures.
+    const std::string pipelineLocal="Storage safety: HOLD\nPackages: REVIEW\nCPU/RAM: UNKNOWN\nRoot capacity: OK\n";
+    for(unsigned mask=0;mask<32;++mask)for(unsigned failure=0;failure<3;++failure){
+        AdvisoryPipelineServices svc;svc.enabled.fill(true);
+        std::array<unsigned,5> calls{};unsigned researchCalls=0,synthCalls=0,followCalls=0,accepted=0;
+        for(unsigned i=0;i<5;++i)if(mask&(1u<<i))++accepted;
+        svc.research=[&]()->std::string{++researchCalls;if(failure==1)throw std::runtime_error("fixture research");return "PUBLIC FIXTURE\n";};
+        svc.provider=[&](unsigned i)->std::optional<std::set<unsigned>>{++calls[i];if(mask&(1u<<i))return std::set<unsigned>{0,3,4};if(failure==0)return {};if(failure==1)throw std::runtime_error("fixture provider");return std::set<unsigned>{3,8};};
+        svc.synthesis=[&](std::string_view body)->std::optional<std::string>{++synthCalls;check(validSynthesisEnvelope(body));if(failure==1)throw std::runtime_error("fixture synth");if(failure==2)return "{malformed";return {};};
+        svc.followup=[&]()->std::string{++followCalls;if(failure==2)throw std::runtime_error("fixture followup");return "Storage safety: OK\nPackages: OK\n";};
+        const auto output=runAdvisoryPipeline(pipelineLocal,true,svc);
+        check(output.find(std::to_string(accepted)+"/5 online advisory responses accepted")!=output.npos);
+        check(output.find("Local priority: Review storage")!=output.npos&&output.find("Local priority: Inspect package")!=output.npos);
+        check(output.find("FULL LOCAL REPORT\n"+pipelineLocal)!=output.npos);
+        check((output.find("Corroborated read-only suggestion: Measure memory")!=output.npos)==(accepted>=2));
+        check(researchCalls==1&&synthCalls==1&&followCalls==1);
+        for(auto c:calls)check(c==1);
+        if(failure==2)check(output.find("Original local priorities retained")!=output.npos);
+        if(failure==1)check(output.find("Public research failed")!=output.npos);
+        if(mask==0)check(output.find("Local evidence only")!=output.npos);
+    }
+    {
+        AdvisoryPipelineServices svc;svc.enabled.fill(true);unsigned calls=0;
+        svc.research=[&]()->std::string{++calls;throw std::runtime_error("unexpected");};
+        svc.provider=[&](unsigned)->std::optional<std::set<unsigned>>{++calls;return {};};
+        svc.synthesis=[&](std::string_view)->std::optional<std::string>{++calls;return {};};
+        auto localOnly=runAdvisoryPipeline(pipelineLocal,false,svc);check(calls==0&&localOnly.find(pipelineLocal)!=localOnly.npos);
+        auto missing=runAdvisoryPipeline("",true,svc);check(calls==0&&missing.find("UNAVAILABLE")!=missing.npos);
+        svc.enabled.fill(false);svc.research={};svc.synthesis={};svc.followup=[] {return std::string{};};
+        auto disabled=runAdvisoryPipeline(pipelineLocal,true,svc);check(calls==0&&disabled.find("Original local priorities retained")!=disabled.npos);
+    }
     std::cout<<n<<" assertions passed\n";
 }

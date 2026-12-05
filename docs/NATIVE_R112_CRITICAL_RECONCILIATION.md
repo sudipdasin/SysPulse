@@ -1,0 +1,9 @@
+# R112 canonical integration candidate — 2026-12-05
+
+Base canonical commit 93f0359f0ac99995e1652f9becd07b3ab66e7ad9; source-only overlay 3cf2738ecadc203658d2b091bc542835bcc80e9d. R112 complete source archive: 920 checksum entries verified again in the local environment. The 31 changed/added reviewed code and documentation files were reconstructed from pinned R105 blobs and exact R112 changes; every resulting Git blob SHA and mode matched. The original 778-file tree retains all paths; 788-file source overlay, 31 changed paths, ten additions, no CI configuration changes. Historical manifests, raw validation logs and private source attachments excluded. Existing reconciliation documentation preserved.
+
+Prior exact R112 native build: 93/96 suites qualified (89 ordinary-user, four disposable root recovery); three environment skips. New independent rerun: Node gateway/qualification 45/45, R112 DEB SHA-256 verified. The DEB is engineering-only. No new native build is claimed by this reconciliation.
+
+Cloudflare existing MCP readback at 2026-12-05 00:20 UTC: version 22 `46392aa8-be58-4b67-a5af-5e5a24458435` remains staged, older R97 `ebb54c46-20e3-451a-97bf-a442da0b3882` remains live. Last ledger row was 2026-12-04, used 10. UTC day advanced; the normal quota transaction may admit new requests on the new day, but no current-day inference or live rollover is certified by this read. No quota resets, paid fallback or unqualified deployment.
+
+The independent encrypted online backup/restore governance and actual signed successive update plus physical XFCE session authorization remain gates. Stage source separately; no production release, signing key replacement, owner installation recommendation, GitHub Actions or CircleCI. Do not confuse source integration with complete hosted workspace backup. 

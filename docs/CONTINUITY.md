@@ -189,3 +189,6 @@ R104 manifest verified (824 entries). Shared preference record validation and at
 
 ### R105 canonical reconciliation — 2026-12-04
 See [canonical source and live AI qualification](NATIVE_R105_CANONICAL_RECONCILIATION.md). Exact verified source commit `3dbe28df5fd5bad254d0ed88a4ac4ed3a3db4493`; 777 retained files match, zero existing paths removed. R105 Worker version 22 staged only; live quota 10/10 exhausted. Preserve all acceptance holds; no new feature expansion before AI qualification and repository continuity verification. Do not treat historical R97 deployment or R13 README as the current source baseline.
+
+### R112 reviewed integration candidate — 2026-12-05
+See [critical reconciliation](NATIVE_R112_CRITICAL_RECONCILIATION.md). All 31 source overlay paths verified, no removals. Offline-first AI pipeline and atomic cooldown protection retained. Canonical ref not advanced until applicable backup governance is satisfied. No final release or live inference claim.

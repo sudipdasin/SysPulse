@@ -30,8 +30,10 @@ int main(){try{
     check(s.start([](std::istream&,std::ostream&){throw std::runtime_error("fault");return 0;}));check(wait(s,false).result==1);
     std::atomic_int starts{0}, approvals{0};std::vector<std::thread> callers;
     for(int i=0;i<32;++i)callers.emplace_back([&]{if(s.start([](std::istream& in,std::ostream& out){out<<"Type YES: ";std::string v;return std::getline(in,v)&&v=="YES"?0:1;}))++starts;});
-    for(auto& t:callers)t.join();check(starts==1);first=wait(s,true);callers.clear();
+    for(auto& t:callers){t.join();}
+    check(starts==1);first=wait(s,true);callers.clear();
     for(int i=0;i<32;++i)callers.emplace_back([&]{if(s.submit(first.request,"YES"))++approvals;});
-    for(auto& t:callers)t.join();check(approvals==1);check(wait(s,false).result==0);
+    for(auto& t:callers){t.join();}
+    check(approvals==1);check(wait(s,false).result==0);
     std::cout<<checks<<" native review assertions passed\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

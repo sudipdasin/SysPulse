@@ -7,6 +7,7 @@
 #include <array>
 #include <chrono>
 #include "syspulse/native/online_cooldown.hpp"
+#include "sealed_request.hpp"
 #include <optional>
 #include <set>
 #include <cerrno>
@@ -184,11 +185,25 @@ std::optional<std::string> admitOnlineHttp200(std::string_view output,std::size_
     if(output.size()>bodyLimit||output.find('\0')!=output.npos)return {};
     return std::string(output);
 }
+bool isGatewayQuotaFrame(std::string_view output){return output=="{\"error\":\"quota-limit\"}\n429";}
+bool cloudGatewayConfigured() noexcept {
+#ifdef SYSPULSE_SYNTHESIS_URL
+ return true;
+#else
+ return false;
+#endif
+}
 namespace {
-std::optional<std::string> captureOnlineResponse(std::vector<std::string> args,unsigned seconds,std::size_t bodyLimit,int inputFd=-1){
+std::optional<std::string> captureOnlineResponse(std::vector<std::string> args,unsigned seconds,std::size_t bodyLimit,int inputFd=-1,const OnlineAttempt* gatewayAttempt=nullptr){
     if(args.empty()||args.front()!="/usr/bin/curl")return {};
+    // Only fixed gateway calls need the exact 429 body. Curl still rejects
+    // redirects at the admission layer; no error body is returned as evidence.
+    if(gatewayAttempt)args.erase(std::remove(args.begin(),args.end(),"--fail"),args.end());
     args.insert(args.end()-1,{"--write-out","\n%{http_code}"});
     auto result=captureDiagnosticCommand(std::move(args),false,seconds,inputFd);
+    if(gatewayAttempt&&result&&isGatewayQuotaFrame(*result)){
+        (void)finishGatewayQuota(*gatewayAttempt);return {};
+    }
     return result?admitOnlineHttp200(*result,bodyLimit):std::nullopt;
 }
 }
@@ -217,25 +232,15 @@ std::optional<std::string> captureAnonymousModels(){
     auto raw=captureOnlineResponse({"/usr/bin/curl","--disable","--noproxy","*","--proto","=https","--connect-timeout","5","--max-time","10","--max-filesize","262144","--fail","--silent","https://oai.aihorde.net/v1/models"},12,262144);
     finishOnlineAttempt(*attempt,raw&&anonymousModel(*raw).has_value());return raw;
 }
-namespace {
-int requestMemfd(const char* name){
-    const int raw=memfd_create(name,MFD_CLOEXEC);if(raw<0)return -1;
-    // Never allow a request descriptor to overlap stdin/stdout/stderr.
-    const int fd=fcntl(raw,F_DUPFD_CLOEXEC,3);close(raw);return fd;
-}
-}
 std::optional<std::string> captureHostedAdvisory(unsigned tier,std::string_view model,std::string_view report,std::string_view sources){
     if(!anonymousTierEnabled(tier)||!getuid()||getuid()!=geteuid()||getgid()!=getegid())return {};
 #ifndef SYSPULSE_SYNTHESIS_URL
     if(tier==4)return {};
 #endif
     auto body=anonymousRequest(tier,model,report,sources);if(!body||body->size()>32768)return {};
-    auto attempt=beginOnlineAttempt(tier);if(!attempt)return {};
-    std::string_view request(*body);
-    int fd=requestMemfd("syspulse-anonymous-request");if(fd<0)return {};
+    int fd=detail::sealedRequest(*body);if(fd<0)return {};
     struct Fd{int n;~Fd(){close(n);}} cleanup{fd};
-    while(!request.empty()){auto n=write(fd,request.data(),request.size());if(n<0&&errno==EINTR)continue;if(n<=0)return {};request.remove_prefix(static_cast<std::size_t>(n));}
-    if(lseek(fd,0,SEEK_SET)<0)return {};
+    auto attempt=beginOnlineAttempt(tier);if(!attempt)return {};
     std::vector<std::string> args={"/usr/bin/curl","--disable","--noproxy","*","--proto","=https","--max-redirs","0","--connect-timeout","5","--max-time","75","--max-filesize","65536","--fail","--silent","--header","Content-Type: application/json","--data-binary","@-"};
     if(tier==0){args.emplace_back("--header");args.emplace_back("Authorization: Bearer 0000000000");args.emplace_back("--header");args.emplace_back("X-Title: SysPulse");args.emplace_back("https://oai.aihorde.net/v1/chat/completions");}
     else if(tier==1) args.emplace_back("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions");
@@ -245,7 +250,7 @@ std::optional<std::string> captureHostedAdvisory(unsigned tier,std::string_view 
     else if(tier==4) args.emplace_back("https://syspulse-ai-intelligence-r88.sudipdasin.workers.dev/api/advisory");
 #endif
     else return {};
-    auto raw=captureOnlineResponse(std::move(args),80,65536,fd);
+    auto raw=captureOnlineResponse(std::move(args),80,65536,fd,tier==4?&*attempt:nullptr);
     auto vote=raw?anonymousProviderVotes(tier,model,*raw):std::nullopt;
     finishOnlineAttempt(*attempt,vote&&relevantProviderVote(report,*vote));return raw;
 }
@@ -255,14 +260,13 @@ std::optional<std::string> captureSynthesis(std::string_view request){
     (void)request;return {};
 #else
     if(!getuid()||getuid()!=geteuid()||getgid()!=getegid()||!validSynthesisEnvelope(request))return {};
-    auto attempt=beginOnlineAttempt(5);if(!attempt)return {};
-    int fd=requestMemfd("syspulse-synthesis-request");if(fd<0)return {};
+    const auto envelope=request;
+    int fd=detail::sealedRequest(request);if(fd<0)return {};
     struct Fd{int n;~Fd(){close(n);}} cleanup{fd};
-    while(!request.empty()){auto n=write(fd,request.data(),request.size());if(n<0&&errno==EINTR)continue;if(n<=0)return {};request.remove_prefix(static_cast<std::size_t>(n));}
-    if(lseek(fd,0,SEEK_SET)<0)return {};
-    auto raw=captureOnlineResponse({"/usr/bin/curl","--disable","--noproxy","*","--proto","=https","--max-redirs","0","--connect-timeout","5","--max-time","28","--max-filesize","2048","--fail","--silent","--header","Content-Type: application/json","--data-binary","@-",SYSPULSE_SYNTHESIS_URL},30,2048,fd);
-    // Transport health only: independent native synthesis admission remains mandatory.
-    finishOnlineAttempt(*attempt,raw.has_value());return raw;
+    auto attempt=beginOnlineAttempt(5);if(!attempt)return {};
+    auto raw=captureOnlineResponse({"/usr/bin/curl","--disable","--noproxy","*","--proto","=https","--max-redirs","0","--connect-timeout","5","--max-time","28","--max-filesize","2048","--fail","--silent","--header","Content-Type: application/json","--data-binary","@-",SYSPULSE_SYNTHESIS_URL},30,2048,fd,&*attempt);
+    // A 200 alone is not provider recovery. Independently validate the typed reply.
+    finishOnlineAttempt(*attempt,raw&&validSynthesisReply(envelope,*raw));return raw;
 #endif
 }
 // Fixed, ordinary-user SMART route; no arbitrary executable or extra arguments.

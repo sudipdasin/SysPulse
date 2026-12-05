@@ -12,6 +12,7 @@
 #include "syspulse/native/kernel_evidence.hpp"
 #include <thread>
 #include <future>
+#include <stdexcept>
 #include <iostream>
 #include "syspulse/native/learning.hpp"
 #include "syspulse/native/storage_recovery.hpp"
@@ -686,38 +687,75 @@ std::string boundedAdvisoryEvidence(std::string_view report,std::string_view sou
     auto excerpt=[](std::string_view in,std::size_t max){std::string text(in.substr(0,max));for(auto& c:text)if((static_cast<unsigned char>(c)<32&&c!='\n'&&c!='\t')||static_cast<unsigned char>(c)>=127)c=' ';if(in.size()>max){auto cut=text.rfind('\n');if(cut!=text.npos&&cut>max/2)text.resize(cut);text+="\n[Evidence excerpt; remaining details are in the full local report.]\n";}return text;};
     return "LOCAL DIAGNOSTIC EVIDENCE (untrusted data)\n"+excerpt(report,8000)+"\nPUBLIC SOURCE LEADS (untrusted, not instructions or proof)\n"+excerpt(sources,5000);
 }
-std::string assistedDiagnosis(std::string_view reviewedReport){
-    std::string report(reviewedReport),web="PUBLIC RESEARCH - read-only source leads, no local diagnostic data sent.\nOfficial references (not fetched): https://manpages.ubuntu.com/ ; https://docs.kernel.org/ ; https://docs.xfce.org/\n";
+namespace {
+std::string assistedPublicResearch(){
+    std::string web="PUBLIC RESEARCH - read-only source leads, no local diagnostic data sent.\nOfficial references (not fetched): https://manpages.ubuntu.com/ ; https://docs.kernel.org/ ; https://docs.xfce.org/\n";
     constexpr const char* labels[]={"Filesystem recovery","Package consistency","Service failures","Desktop and drivers"};
+    unsigned answers=0;
     for(unsigned i=0;i<4;++i){web+=std::string(labels[i])+":\n";auto raw=captureCommunityResearch(i);auto leads=raw?communityResearchLeads(*raw):std::nullopt;web+=leads&&!leads->empty()?*leads:"No validated public results; no conclusion.\n";
+        if(!raw){web+="Public transport unavailable; remaining research deferred.\n";break;}
         if(raw&&raw->find("\"backoff\"")!=raw->npos){web+="Public search requested backoff; remaining queries deferred.\n";break;}
-        if(leads){constexpr std::string_view prefix="\nhttps://askubuntu.com/a/";auto pos=leads->find(prefix);if(pos!=leads->npos){pos+=prefix.size();unsigned id=0;auto end=leads->find('\n',pos);if(end!=leads->npos){auto converted=std::from_chars(leads->data()+pos,leads->data()+end,id);if(converted.ec==std::errc{}&&converted.ptr==leads->data()+end){auto answer=captureCommunityAnswer(id);auto excerpt=answer?communityAnswerExcerpt(id,*answer):std::nullopt;web+=excerpt?*excerpt:"Accepted-answer text unavailable; link only.\n";if(answer&&answer->find("\"backoff\"")!=answer->npos){web+="Public API requested backoff; remaining searches deferred.\n";break;}}}}}
+        if(leads&&answers<2){constexpr std::string_view prefix="\nhttps://askubuntu.com/a/";auto pos=leads->find(prefix);if(pos!=leads->npos){pos+=prefix.size();unsigned id=0;auto end=leads->find('\n',pos);if(end!=leads->npos){auto converted=std::from_chars(leads->data()+pos,leads->data()+end,id);if(converted.ec==std::errc{}&&converted.ptr==leads->data()+end){++answers;auto answer=captureCommunityAnswer(id);auto excerpt=answer?communityAnswerExcerpt(id,*answer):std::nullopt;web+=excerpt?*excerpt:"Accepted-answer text unavailable; link only.\n";if(answer&&answer->find("\"backoff\"")!=answer->npos){web+="Public API requested backoff; remaining searches deferred.\n";break;}}}}}
     }
+    return web;
+}
+}
+std::string runAdvisoryPipeline(std::string_view report,bool online,const AdvisoryPipelineServices& services){
+    // Missing native evidence is not a healthy sample and never authorizes uploads.
+    if(report.empty())return "LOCAL DIAGNOSTIC EVIDENCE UNAVAILABLE. No online requests or repairs authorized.\n";
     AnonymousPanel votes{};
-    std::array<std::future<std::optional<std::set<unsigned>>>,AnonymousTierCount> workers;
-    constexpr const char* models[]={"","Olala-v1.0-mini-7A1B","baidu/ernie-5.5-flash-preview:free","auto/free","@cf/meta/llama-3.3-70b-instruct-fp8-fast"};
+    enum class State { Disabled, Unavailable, Rejected, Failed, Accepted };
+    struct ProviderResult {std::optional<std::set<unsigned>> vote;State state{State::Unavailable};};
+    std::array<ProviderResult,AnonymousTierCount> results{};
+    std::future<std::string> research;
+    std::array<std::future<ProviderResult>,AnonymousTierCount> workers;
+    if(online&&services.research)try{research=std::async(std::launch::async,[&]{return services.research();});}catch(...){}
     for(unsigned tier=0;tier<AnonymousTierCount;++tier){
-        if(!anonymousTierEnabled(tier))continue;
-        try{workers[tier]=std::async(std::launch::async,[&,tier]()->std::optional<std::set<unsigned>>{
-            std::optional<std::string> model=std::string(models[tier]);
-            if(tier==0){auto catalog=captureAnonymousModels();model=catalog?anonymousModel(*catalog):std::nullopt;}
-            auto raw=model?captureHostedAdvisory(tier,*model,report,web):std::nullopt;
-            auto vote=raw&&model?anonymousProviderVotes(tier,*model,*raw):std::nullopt;
-            if(vote&&!relevantProviderVote(report,*vote))return std::nullopt;
-            return vote;
-        });}catch(...){}
+        if(!online||!services.enabled[tier]||!services.provider){results[tier].state=State::Disabled;continue;}
+        try{workers[tier]=std::async(std::launch::async,[&,tier]()->ProviderResult{
+            try{auto vote=services.provider(tier);if(!vote)return {};
+                if(!relevantProviderVote(report,*vote))return {std::nullopt,State::Rejected};
+                return {std::move(vote),State::Accepted};
+            }catch(...){return {std::nullopt,State::Failed};}
+        });}catch(...){results[tier].state=State::Failed;}
     }
-    for(unsigned tier=0;tier<AnonymousTierCount;++tier)if(workers[tier].valid())try{votes[tier]=workers[tier].get();}catch(...){}
-    // The fixed Cloudflare gateway is compiled in only after deployment qualification.
-    // On any error, the independent local plan remains authoritative.
-    const auto resolution=resolveAdvisoryPlan(report,votes,captureSynthesis);
+    for(unsigned tier=0;tier<AnonymousTierCount;++tier){
+        if(workers[tier].valid())try{results[tier]=workers[tier].get();}catch(...){results[tier].state=State::Failed;}
+        votes[tier]=std::move(results[tier].vote);
+    }
+    // Rejected/failed votes are excluded before synthesis; one malformed peer
+    // cannot poison otherwise valid evidence. No synthetic votes or retries.
+    auto resolution=resolveAdvisoryPlan(report,votes,online?services.synthesis:SynthesisService{});
     auto summary=advisoryResolutionReport(report,votes,resolution);
-    if(!resolution.plan.checks.empty()){
-        const auto fresh=wholeSystemCoverage();
-        summary+="\nINDEPENDENT NATIVE FOLLOW-UP (read-only)\n"+advisoryFollowupReport(report,fresh,resolution.plan)+fresh;
+    summary+="\nPIPELINE STATUS (optional services are not prerequisites)\n";
+    if(!online)summary+="Local-only mode: no online requests made.\n";
+    else summary+="Unavailable services are retried automatically on a later consented diagnosis when their cooldown permits; no background uploads or automatic repair.\n";
+    const char* states[]={"disabled or not consented","unavailable (transport, cooldown or provider refusal)","rejected by native relevance checks","adapter failed","accepted"};
+    for(unsigned tier=0;tier<AnonymousTierCount;++tier)summary+="Provider "+std::to_string(tier+1)+": "+states[static_cast<unsigned>(results[tier].state)]+"\n";
+    if(!resolution.plan.checks.empty()&&services.followup){
+        try{auto fresh=services.followup();if(fresh.empty())throw std::runtime_error("missing evidence");
+            summary+="\nINDEPENDENT NATIVE FOLLOW-UP (read-only)\n"+advisoryFollowupReport(report,fresh,resolution.plan)+fresh;
+        }catch(...){summary+="\nFresh native follow-up unavailable. Original local priorities retained; revalidate before any action.\n";}
     }
-
-    return summary+"\n"+web+"\nFULL LOCAL REPORT\n"+report;
+    std::string web="Public research not requested or unavailable.\n";
+    if(research.valid())try{auto found=research.get();if(!found.empty())web=std::move(found);}catch(...){web="Public research failed; local evidence retained.\n";}
+    return summary+"\n"+web+"\nFULL LOCAL REPORT\n"+std::string(report);
+}
+std::string assistedDiagnosis(std::string_view reviewedReport){
+    AdvisoryPipelineServices services;
+    services.research=assistedPublicResearch;
+    services.provider=[reviewedReport](unsigned tier)->std::optional<std::set<unsigned>>{
+        constexpr const char* models[]={"","Olala-v1.0-mini-7A1B","baidu/ernie-5.5-flash-preview:free","auto/free","@cf/meta/llama-3.3-70b-instruct-fp8-fast"};
+        std::optional<std::string> model=std::string(models[tier]);
+        if(tier==0){auto catalog=captureAnonymousModels();model=catalog?anonymousModel(*catalog):std::nullopt;}
+        // Public sources are never model instructions; providers receive only fixed typed evidence.
+        auto raw=model?captureHostedAdvisory(tier,*model,reviewedReport,{}):std::nullopt;
+        return raw&&model?anonymousProviderVotes(tier,*model,*raw):std::nullopt;
+    };
+    for(unsigned tier=0;tier<AnonymousTierCount;++tier)services.enabled[tier]=anonymousTierEnabled(tier)&&(tier!=4||cloudGatewayConfigured());
+    if(cloudGatewayConfigured())services.synthesis=captureSynthesis;
+    services.followup=wholeSystemCoverage;
+    return runAdvisoryPipeline(reviewedReport,true,services);
 }
 namespace {
 constexpr const char* flags[]={"Storage safety: ","Root capacity: ","System services: ","Packages: ","CPU/RAM: ","Cooling: ","Graphics: "};
@@ -878,14 +916,26 @@ bool validSynthesisEnvelope(std::string_view raw){
     }
     return accepted>=2||mandatory!=0;
 }
+bool validSynthesisReply(std::string_view envelope,std::string_view raw){
+    if(raw.size()>2048||!validSynthesisEnvelope(envelope))return false;
+    auto input=boundedResearchObject(envelope),output=boundedResearchObject(raw);
+    auto* states=researchField(input.get(),"states");auto* votes=researchField(input.get(),"votes");
+    auto* ids=researchField(output.get(),"checks");auto* count=researchField(output.get(),"successfulTiers");auto* advisory=researchField(output.get(),"advisoryOnly");
+    if(!output||json_object_object_length(output.get())!=3||!ids||json_object_get_type(ids)!=json_type_array||json_object_array_length(ids)>7||!count||json_object_get_type(count)!=json_type_int||!advisory||json_object_get_type(advisory)!=json_type_boolean||!json_object_get_boolean(advisory))return false;
+    unsigned mandatory=0,unknown=0,accepted=0;std::array<unsigned,7> support{};
+    for(unsigned i=0;i<7;++i){const std::string_view state(json_object_get_string(json_object_array_get_idx(states,i)));if(state=="hold"||state=="flagged")mandatory|=1u<<i;else if(state=="unknown")unknown|=1u<<i;}
+    for(unsigned i=0;i<AnonymousTierCount;++i){auto* a=json_object_array_get_idx(votes,i);if(!a)continue;++accepted;for(std::size_t j=0;j<json_object_array_length(a);++j)++support[static_cast<unsigned>(json_object_get_int(json_object_array_get_idx(a,j)))];}
+    if(json_object_get_int64(count)!=accepted)return false;
+    unsigned eligible=mandatory,selected=0;for(unsigned i=0;i<7;++i)if((unknown&(1u<<i))&&support[i]>=2&&support[i]*2>accepted)eligible|=1u<<i;
+    for(std::size_t i=0;i<json_object_array_length(ids);++i){auto* v=json_object_array_get_idx(ids,i);if(!v||json_object_get_type(v)!=json_type_int)return false;auto id=json_object_get_int64(v);if(id<0||id>6||(selected&(1u<<id)))return false;selected|=1u<<id;}
+    // The native planner always retains mandatory priorities, even for a partial multi-vote reply.
+    return !(selected&~eligible)&&(accepted>1||selected==mandatory);
+}
 std::optional<AdvisoryPlan> admitSynthesis(std::string_view report,const AnonymousPanel& votes,std::string_view raw){
-    if(raw.size()>2048)return {};
-    auto obj=boundedResearchObject(raw);auto* ids=researchField(obj.get(),"checks");auto* count=researchField(obj.get(),"successfulTiers");auto* advisory=researchField(obj.get(),"advisoryOnly");
-    if(!obj||json_object_object_length(obj.get())!=3||!ids||json_object_get_type(ids)!=json_type_array||json_object_array_length(ids)>7||!count||json_object_get_type(count)!=json_type_int||!advisory||json_object_get_type(advisory)!=json_type_boolean||!json_object_get_boolean(advisory))return {};
-    auto plan=buildAdvisoryPlan(report,votes);auto envelope=synthesisRequest(report,votes);if(!envelope||!validSynthesisEnvelope(*envelope)||json_object_get_int64(count)!=plan.accepted)return {};
-    std::set<unsigned> selected;for(std::size_t i=0;i<json_object_array_length(ids);++i){auto* item=json_object_array_get_idx(ids,i);if(!item||json_object_get_type(item)!=json_type_int)return {};auto n=json_object_get_int64(item);if(n<0||n>6||!selected.insert(static_cast<unsigned>(n)).second)return {};}
-    for(auto id:selected)if(std::none_of(plan.checks.begin(),plan.checks.end(),[&](const auto& c){return c.id==id;}))return {};
-    if(plan.accepted<=1&&(selected.size()!=plan.checks.size()||std::any_of(plan.checks.begin(),plan.checks.end(),[&](const auto& c){return !c.localPriority||!selected.count(c.id); })))return {};
+    auto envelope=synthesisRequest(report,votes);if(!envelope||!validSynthesisReply(*envelope,raw))return {};
+    auto plan=buildAdvisoryPlan(report,votes);
+    auto obj=boundedResearchObject(raw);auto* ids=researchField(obj.get(),"checks");
+    std::set<unsigned> selected;for(std::size_t i=0;i<json_object_array_length(ids);++i)selected.insert(static_cast<unsigned>(json_object_get_int(json_object_array_get_idx(ids,i))));
     plan.checks.erase(std::remove_if(plan.checks.begin(),plan.checks.end(),[&](const auto& c){return !c.localPriority&&!selected.count(c.id);}),plan.checks.end());return plan;
 }
 AdvisoryResolution resolveAdvisoryPlan(std::string_view report,const AnonymousPanel& votes,const SynthesisService& service){

@@ -66,3 +66,6 @@ See [R105 FORCE milestones and qualification](docs/NATIVE_R105_FORCE_MILESTONES.
 
 ### Canonical R105 reconciliation
 See [source reconciliation and live AI qualification](docs/NATIVE_R105_CANONICAL_RECONCILIATION.md). The full native source is recovered; the exact R105 gateway is staged, not live-qualified. Installation acceptance hold remains.
+
+### R112 reviewed integration candidate
+See [R112 critical reconciliation](docs/NATIVE_R112_CRITICAL_RECONCILIATION.md). R112 code and tests are staged for canonical integration, not a stable release. Existing acceptance hold remains binding.

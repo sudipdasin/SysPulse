@@ -187,7 +187,7 @@ struct UpdateLock {
     bool acquire(){
         struct stat st{};if(lstat("/run",&st)||!S_ISDIR(st.st_mode)||st.st_uid!=0||(st.st_mode&0022))return false;
         fd=open("/run/syspulse-native-update.lock",O_CREAT|O_RDWR|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0600);
-        return fd>=0&&!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_uid==0&&(st.st_mode&0777)==0600&&st.st_nlink==1&&!flock(fd,LOCK_EX|LOCK_NB);
+        return fd>=0&&!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_uid==0&&(st.st_mode&07777)==0600&&st.st_nlink==1&&!flock(fd,LOCK_EX|LOCK_NB);
     }
 };
 }

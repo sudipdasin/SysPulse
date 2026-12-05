@@ -22,7 +22,7 @@ int main(){
  // Every case uses actual private files and the production BackupReview copy,
  // hash verification and no-overwrite admission. Only the setting adapter is
  // simulated: no live XFCE, packages, hardware or privileged writes.
- for(int mode=0;mode<20;++mode){
+ for(int mode=0;mode<22;++mode){
   char tmp[]="/tmp/syspulse-cycle-XXXXXX";check(mkdtemp(tmp)!=nullptr);
   struct Cleanup{fs::path p;~Cleanup(){std::error_code e;fs::remove_all(p,e);}} cleanup{tmp};
   auto target=cleanup.p/"setting",backup=cleanup.p/"preimage",restore=cleanup.p/"restored";write(target,"fault\n");
@@ -30,7 +30,7 @@ int main(){
   bool pending=false;std::string digest;
   MaintenanceCycleServices s;
   s.safe=[&]{++safe;return mode!=6&&!(mode==10&&writes>0);};
-  s.diagnose=[&](bool net){++diagnose;online+=net;if(mode==9&&writes==1&&!rollback)throw std::runtime_error("fresh inspection failed");return std::string(net?"Synthetic remote recommendation: never a command":"Fresh native evidence: ")+read(target);};
+  s.diagnose=[&](bool net){++diagnose;online+=net;if(net&&(mode==20||mode==21))throw std::runtime_error("online fixture failed");if(mode==21&&!net&&online)throw std::runtime_error("fresh local evidence failed");if(mode==9&&writes==1&&!rollback)throw std::runtime_error("fresh inspection failed");return std::string(net?"Synthetic remote recommendation: never a command":"Fresh native evidence: ")+read(target);};
   s.review=[&]()->std::optional<std::string>{++reviews;if(mode==7&&reviews==2)return "changed plan";if(mode==15&&reviews==3)return "changed after backup";return read(target)=="fault\n"?std::optional<std::string>("fixture setting: fault -> repaired"):std::nullopt;};
   s.backup=[&]()->std::optional<std::string>{++backups;if(mode==3)return {};BackupReview r;if(!r.prepare(target,backup))return {};auto b=r.apply();if(!b.published||!b.durable||read(backup)!="fault\n")return {};digest=b.sha256;return digest;};
   s.receipt=[&](const std::string& text){++receipts;check(text.size()<=16384);if((mode==4&&receipts==1)||(mode==14&&receipts==2))return false;write(cleanup.p/("receipt-"+std::to_string(receipts)),text);return true;};
@@ -43,16 +43,16 @@ int main(){
   if(mode==1||mode==12||mode==17)input="LOCAL\nAPPLY\nFAILED\n";
   if(mode==2)input="LOCAL\nNO\n";
   if(mode==11)input="LOCAL\nAPPLY\nFAILED\n";
-  if(mode==18)input="ONLINE\nAPPLY\nKEEP\n";
+  if(mode==18||mode==20||mode==21)input="ONLINE\nAPPLY\nKEEP\n";
   if(mode==19)input="LOCAL\nAPPLY\n";
   std::istringstream in(input);std::ostringstream out;auto rc=executeMaintenanceCycle(in,out,s);
-  const bool refused=mode==2||mode==3||mode==4||mode==6||mode==7||mode==15;
+  const bool refused=mode==2||mode==3||mode==4||mode==6||mode==7||mode==15||mode==21;
   const bool restored=mode==1||mode==8||mode==9;
-  const bool kept=mode==0||mode==18;
+  const bool kept=mode==0||mode==18||mode==20;
   check(rc==(refused?S::Refused:restored?S::Restored:kept?S::Retained:S::Pending));
   check(writes==(refused?0:1));
   check(rollback==(restored||mode==12||mode==17?1:0));
-  check(online==(mode==18?1:0));
+  check(online==((mode==18||mode==20||mode==21)?1:0));
   check(read(target)==((refused||mode==5||restored)?"fault\n":"repaired\n"));
   if(kept||restored)check(!pending&&receipts==2&&diagnose>=2);
   if(writes)check(backups==1&&fs::exists(backup));
@@ -61,9 +61,9 @@ int main(){
  }
  // System wrapper: trusted package/service sweep is called only after backup
  // and durable intent; no automatic retry or unsupported live OS rollback.
- for(int mode=0;mode<8;++mode){int safe=0,diagnose=0,backup=0,receipt=0,repair=0,online=0;std::string input=mode==1?"LOCAL\nCANCEL\n":mode==7?"ONLINE\nBACKUP\n":"LOCAL\nBACKUP\n";std::istringstream in(input);std::ostringstream out;
-  auto rc=executeSystemMaintenanceCycle(in,out,{[&]{++safe;return mode!=2;},[&](bool net){++diagnose;online+=net;return "Synthetic system evidence";},[&]()->std::optional<std::string>{++backup;return mode==3?std::nullopt:std::optional<std::string>("verified fixture backup");},[&](const std::string&){++receipt;return !(mode==4&&receipt==1)&&!(mode==6&&receipt==2);},[&]{++repair;check(backup==1&&receipt==1);return mode==5?1:0;}});
-  check(repair==(mode==0||mode==5||mode==6||mode==7?1:0));check((rc==0)==(mode==0||mode==7));check(online==(mode==7?1:0));if(repair)check(receipt==2&&diagnose>=2);
+ for(int mode=0;mode<10;++mode){int safe=0,diagnose=0,backup=0,receipt=0,repair=0,online=0;std::string input=mode==1?"LOCAL\nCANCEL\n":mode>=7?"ONLINE\nBACKUP\n":"LOCAL\nBACKUP\n";std::istringstream in(input);std::ostringstream out;
+  auto rc=executeSystemMaintenanceCycle(in,out,{[&]{++safe;return mode!=2;},[&](bool net){++diagnose;online+=net;if(net&&mode>=8)throw std::runtime_error("optional online failure");if(!net&&online&&mode==9)throw std::runtime_error("local failure");return "Synthetic system evidence";},[&]()->std::optional<std::string>{++backup;return mode==3?std::nullopt:std::optional<std::string>("verified fixture backup");},[&](const std::string&){++receipt;return !(mode==4&&receipt==1)&&!(mode==6&&receipt==2);},[&]{++repair;check(backup==1&&receipt==1);return mode==5?1:0;}});
+  check(repair==(mode==0||mode==5||mode==6||mode==7||mode==8?1:0));check((rc==0)==(mode==0||mode==7||mode==8));check(online==(mode>=7?1:0));if(repair)check(receipt==2&&diagnose>=2);
  }
  // Exercise the actual nested package, service and final verification engines.
  // A real file preimage stands in for the isolated package configuration;

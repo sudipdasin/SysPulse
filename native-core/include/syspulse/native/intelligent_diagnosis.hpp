@@ -113,10 +113,22 @@ struct AdvisoryCheck { unsigned id{},support{}; bool localPriority{}; };
 struct AdvisoryPlan { std::vector<AdvisoryCheck> checks; unsigned accepted{}; };
 AdvisoryPlan buildAdvisoryPlan(std::string_view report,const AnonymousPanel& votes);
 std::optional<std::string> synthesisRequest(std::string_view report,const AnonymousPanel& votes);
+bool validSynthesisReply(std::string_view envelope,std::string_view response);
 bool validSynthesisEnvelope(std::string_view json);
 std::optional<AdvisoryPlan> admitSynthesis(std::string_view report,const AnonymousPanel& votes,std::string_view response);
 using SynthesisService=std::function<std::optional<std::string>(std::string_view)>;
 struct AdvisoryResolution { AdvisoryPlan plan; bool synthesisAccepted{}; };
+// Internal typed, bounded adapters. Online consent is an explicit input, never
+// inferred from provider availability. The local report always remains primary.
+struct AdvisoryPipelineServices {
+    std::function<std::string()> research;
+    std::function<std::optional<std::set<unsigned>>(unsigned)> provider;
+    SynthesisService synthesis;
+    std::function<std::string()> followup;
+    std::array<bool,AnonymousTierCount> enabled{};
+};
+std::string runAdvisoryPipeline(std::string_view local,bool online,const AdvisoryPipelineServices&);
+
 AdvisoryResolution resolveAdvisoryPlan(std::string_view report,const AnonymousPanel& votes,const SynthesisService& service);
 std::string advisoryFollowupReport(std::string_view before,std::string_view fresh,const AdvisoryPlan& plan);
 std::string anonymousConsensus(std::string_view report,const AnonymousPanel& votes);
