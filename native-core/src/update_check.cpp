@@ -147,6 +147,15 @@ bool nativePayloadMatches(const UpdateCheck& r,const Path& p){
     if(!r.authenticated||!r.newer||!r.bytes||r.bytes>64u*1024u*1024u||!hex64(r.digest))return false;
     auto data=read(p,r.bytes);return data&&data->size()==r.bytes&&sha(*data)==r.digest;
 }
+// Recheck the exact retained release evidence and both packages at the final mutation boundary.
+// Historical recovery callers supply the recorded acceptance time, never wall time for a new update.
+bool nativeRetainedUpdateMatches(const UpdateCheck& reviewed,const Path& key,const Path& inrelease,const Path& packages,const Path& previous,const Path& candidate,const std::string& installed,std::time_t at){
+    if(!reviewed.authenticated||!reviewed.newer||reviewed.token.empty())return false;
+    auto verified=verifyNativeSnapshot(key,inrelease,packages,installed,at);
+    if(!verified.authenticated||!verified.newer||verified.token!=reviewed.token||verified.releaseDigest!=reviewed.releaseDigest||verified.issued!=reviewed.issued||verified.version!=reviewed.version)return false;
+    auto prior=verified;prior.digest=verified.previousDigest;prior.bytes=verified.previousBytes;
+    return nativePayloadMatches(verified,candidate)&&nativePayloadMatches(prior,previous);
+}
 namespace {
 constexpr std::array<std::string_view,9> criticalFiles{{
     "usr/bin/syspulse-native-preview","usr/bin/syspulse-native-inspect","usr/bin/syspulse-native-sample",
@@ -397,7 +406,7 @@ int installNativeUpdate(std::string_view token){
     if(installedVersion(w.path)!=old||!installedFilesMatch(priorRoot))return refuse("Installed baseline changed after recovery preparation. Review again.");
     SystemSnapshotGuard snapshot;if(!snapshot.create("native-update"))return refuse("Mandatory system restore point unavailable; no update installed.");
     std::cout<<snapshot.receipt<<"\n"<<std::flush;
-    if(installedVersion(w.path)!=old||!installedFilesMatch(priorRoot)||!nativePayloadMatches(r,deb))return refuse("Installed state changed after backup.");
+    if(installedVersion(w.path)!=old||!installedFilesMatch(priorRoot)||!nativeRetainedUpdateMatches(fresh,keyPath,Path(recoveryDir)/"InRelease",Path(recoveryDir)/"Packages",retained,Path(recoveryDir)/"candidate.deb",*old,std::time(nullptr)))return refuse("Installed state, retained archives or signed metadata changed or expired after backup. No update attempted.");
     journal.archive=Path(recoveryDir).filename().string();
     if(!packageHealthy(w.path)||!snapshot.beginMutation()||!writePhase(recoveryDir,journal))return refuse("Cannot persist pre-mutation transaction journal. No update attempted.");
     if(!packageMutation(Path(recoveryDir)/"candidate.deb",false,lock.fd)||installedVersion(w.path)!=std::optional<std::string>(r.version)||!packageHealthy(w.path)||!installedFilesMatch(candidateRoot)){
@@ -435,7 +444,7 @@ int recoverNativeUpdate(std::string_view token){
     auto plan=read(w.path/"recovery-plan",65536);if(!plan||!nativeUpdatePlanMatches(*plan,j.previous,true,j.candidate)||!packageHealthy(w.path)||installedVersion(w.path)!=std::optional<std::string>(j.candidate)||!installedFilesMatch(newRoot))return refuse("Recovery would change other packages or state changed.");
     SystemSnapshotGuard snapshot;if(!snapshot.create("native-rollback"))return refuse("Mandatory system restore point unavailable; no rollback attempted.");
     std::cout<<snapshot.receipt<<"\n"<<std::flush;
-    if(!packageHealthy(w.path)||installedVersion(w.path)!=std::optional<std::string>(j.candidate)||!installedFilesMatch(newRoot))return refuse("Installed state changed after backup.");
+    if(!packageHealthy(w.path)||installedVersion(w.path)!=std::optional<std::string>(j.candidate)||!installedFilesMatch(newRoot)||!nativeRetainedUpdateMatches(r,keyPath,archive/"InRelease",archive/"Packages",previous,candidate,j.previous,j.accepted))return refuse("Installed state or retained recovery evidence changed after backup.");
     j.phase="recovering";if(!snapshot.beginMutation()||!writePhase(archive,j))return refuse("Cannot persist recovery intent.");
     if(!packageMutation(previous,true,lock.fd)||installedVersion(w.path)!=std::optional<std::string>(j.previous)||!packageHealthy(w.path)||!installedFilesMatch(oldRoot)){std::cerr<<"Recovery uncertain. No automatic retry.\n";return 5;}
     j.phase="recovered";if(!writePhase(archive,j))return 5;

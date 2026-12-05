@@ -81,7 +81,7 @@ def main():
     p.add_argument('stage',choices=v.STAGES);p.add_argument('commit');p.add_argument('snapshot',type=Path);p.add_argument('--previous',type=Path)
     a=p.parse_args()
     try:
-        manifest=(ROOT/'release-train.json').read_bytes();v.require(v.sha(manifest)==v.TRAIN_PIN,'reviewed release train manifest mismatch')
+        manifest=(ROOT/'release-train.json').read_bytes();v.require(v.sha(manifest) in v.TRAIN_PINS,'reviewed release train manifest mismatch')
         print(json.dumps(readback(a.stage,a.commit,a.snapshot,a.previous,json.loads(manifest)['packages']),indent=2,sort_keys=True))
     except (ValueError,OSError,KeyError,TypeError,RuntimeError,urllib.error.URLError) as e:
         p.exit(1,'Online readback rejected: '+str(e)+'\n')

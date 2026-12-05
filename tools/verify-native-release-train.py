@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 KEY = ROOT / 'native-core/packaging/template/usr/share/syspulse-native-preview/update-keys/alpha.gpg'
 PIN = '1d16b08d5bf50ba03cd8f294a94ef7f5259f9c5f4795a39134e9fde4b5968dc6'
 TRAIN_PIN = 'ff976d982c83449e9a839209ad2ecb78196408737c196d149ba994c2f866cd54'
+TRAIN_PINS = {TRAIN_PIN, '35344ab4e8bc1546b6c951feee736a753a68bda4c0ee87234b568246c736e9d9'}
 STAGES = ('bootstrap', 'first', 'second')
 VERSION = re.compile(r'3\.0\.0~native\.r[1-9][0-9]{0,5}\+preview[1-9][0-9]{0,5}', re.ASCII)
 LIMIT = 64 * 1024 * 1024
@@ -56,9 +57,11 @@ def read_at(parent, name, limit):
 
 def expected_entries(stage, train):
     require(stage in STAGES and len(train) == 4, 'invalid release train')
+    start = {'3.0.0~native.r110+preview1':110, '3.0.0~native.r113+preview1':113}.get(train[0]['version'])
+    require(start is not None, 'unreviewed train baseline')
     entries = train[:2 + STAGES.index(stage)]
     for i, e in enumerate(train):
-        require(e['version'] == f'3.0.0~native.r{110+i}+preview1' and VERSION.fullmatch(e['version']) and re.fullmatch(r'[0-9a-f]{64}', e['sha256']) and type(e['bytes']) is int and 0 < e['bytes'] <= LIMIT, 'invalid reviewed release identity')
+        require(e['version'] == f'3.0.0~native.r{start+i}+preview1' and VERSION.fullmatch(e['version']) and re.fullmatch(r'[0-9a-f]{64}', e['sha256']) and type(e['bytes']) is int and 0 < e['bytes'] <= LIMIT, 'invalid reviewed release identity')
     return entries
 
 
@@ -135,7 +138,7 @@ def main():
     a = p.parse_args()
     try:
         manifest = a.manifest.read_bytes()
-        require(sha(manifest) == TRAIN_PIN, 'reviewed release train manifest mismatch')
+        require(sha(manifest) in TRAIN_PINS, 'reviewed release train manifest mismatch')
         train = json.loads(manifest)['packages']
         if a.predecessor_only:
             require(a.previous is None, 'historical check does not take a predecessor')

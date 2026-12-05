@@ -9,6 +9,7 @@ namespace syspulse::native {
 struct UpdateCheck { bool authenticated{},newer{}; std::string version,reason,token,filename,digest; std::size_t bytes{}; std::string previousFilename,previousDigest; std::size_t previousBytes{}; std::time_t issued{}; std::string releaseDigest{}; };
 // Only the exact signed package bound to the reviewed token is eligible.
 bool nativePayloadMatches(const UpdateCheck&,const std::filesystem::path&);
+bool nativeRetainedUpdateMatches(const UpdateCheck& reviewed,const std::filesystem::path& key,const std::filesystem::path& inrelease,const std::filesystem::path& packages,const std::filesystem::path& previous,const std::filesystem::path& candidate,const std::string& installed,std::time_t at);
 bool nativeCandidateLayout(const std::filesystem::path&);
 bool nativeRecoveryMatches(const std::filesystem::path&,const std::filesystem::path&);
 bool nativeUpdatePlanMatches(std::string_view output,std::string_view version,bool downgrade=false,std::string_view previous={});
