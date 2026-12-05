@@ -20,17 +20,17 @@ constexpr int performanceHistoryHeight(int content,int height) noexcept{return c
 constexpr int performanceRows(int content,int height) noexcept{const int rows=(height-135-metricsBottom(content)-64-performanceHistoryHeight(content,height))/27;return rows<1?1:rows>12?12:rows;}
 constexpr std::size_t lastPage(std::size_t count,std::size_t rows) noexcept{return count&&rows?(count-1)/rows:0;}
 // Shared draw/hit geometry. Grouped actions stay fully visible at 700x620.
-inline constexpr std::array<std::array<int,8>,3> toolGroups{{
- {{0,1,2,11,12,13,6,10}},{{3,4,5,18,19,20,-1,-1}},{{7,8,9,14,15,16,17,-1}}
+inline constexpr std::array<std::array<int,8>,4> toolGroups{{
+ {{0,1,2,11,12,13,6,10}},{{3,4,5,18,19,20,-1,-1}},{{7,8,9,14,15,16,17,-1}},{{21,22,23,24,25,26,-1,-1}}
 }};
 struct ToolGrid {
  int width,group;
  constexpr int columns()const noexcept{return width>=900?3:2;}
- constexpr GuiRect tab(int i)const noexcept{const int w=(width-92)/3;return {38+i*(w+8),188,w,30};}
+ constexpr GuiRect tab(int i)const noexcept{const int w=(width-100)/4;return {38+i*(w+8),188,w,30};}
  constexpr GuiRect tile(int i)const noexcept{const int n=columns(),w=(width-76-(n-1)*8)/n;return {38+(i%n)*(w+8),226+(i/n)*54,w,48};}
- constexpr int count()const noexcept{return group==0?8:group==1?6:7;}
+ constexpr int count()const noexcept{return group==0?8:group==2?7:6;}
  constexpr int end()const noexcept{return 226+((count()+columns()-1)/columns())*54;}
- constexpr int hit(int x,int y)const noexcept{if(group<0||group>=3)return -1;for(int i=0;i<count();++i)if(tile(i).contains(x,y))return toolGroups[group][i];return -1;}
+ constexpr int hit(int x,int y)const noexcept{if(group<0||group>=4)return -1;for(int i=0;i<count();++i)if(tile(i).contains(x,y))return toolGroups[group][i];return -1;}
 };
 struct DesktopGrid {
  int width,group;

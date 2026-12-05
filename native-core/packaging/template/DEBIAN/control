@@ -7,7 +7,7 @@ Priority: optional
 Installed-Size: 3732
 Depends: libc6 (>= 2.38), libx11-6, libxrandr2, libglib2.0-0t64, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libssl3t64, libjson-c5, zlib1g, libext2fs2t64 | libext2fs2, libcurl4t64 | libcurl4, curl, gnupg, unzip, util-linux, libsecret-tools, libsodium23, xdg-utils
 Recommends: gpgv, xfonts-base, xfonts-75dpi, pkexec, systemd, apt, dpkg, iproute2
-Suggests: rclone (>= 1.60), rsync, xinput, smartmontools, xfconf, xfce4-settings, xfce4-session, xfce4-power-manager, gnome-disk-utility, timeshift, gufw, baobab, udisks2, libglib2.0-bin, network-manager, power-profiles-daemon, ufw
+Suggests: rclone (>= 1.60), rsync, xinput, smartmontools, xfconf, xfce4-settings, xfce4-session, xfce4-power-manager, gnome-disk-utility, timeshift, gufw, baobab, udisks2, libglib2.0-bin, network-manager, power-profiles-daemon, ufw, restic, sysstat, lm-sensors, nvme-cli, fwupd, gddrescue, partclone, bleachbit, lynis, atop
 Homepage: https://github.com/sudipdasin/SysPulse
 Description: Native C++ administration evaluation with verified file recovery
  X11 system dashboard, reviewed thumbnail cache cleanup and process termination,
