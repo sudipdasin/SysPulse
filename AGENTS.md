@@ -14,3 +14,9 @@ After every major milestone, provide the real native DEB in chat (attach the ver
 
 ## Standing central backup policy (2026-12-01)
 The [central backup blueprint addendum](docs/CENTRAL_BACKUP_POLICY.md) is binding for repository and workspace recovery, reconciliation, merges and releases. Maintain verified local and centralized private online recovery copies. Existing stricter security and CI restrictions remain binding. Actual backup automation and upload verification are separate implementation gates.
+
+
+<!-- masterci-fleet-policy:v1 -->
+## Maintainer governance preflight
+For owner-authorized maintenance, retrieve the current canonical fleet standing instructions and machine-readable policy from the maintainer's approved private governance workspace before planning, testing, setup, repair, or deployment. Record the policy version and exact source revision; preserve stricter local security and release rules. Do not expose private infrastructure, credentials or policy details. If access is unavailable, stop the affected privileged operation; ordinary public contributions follow this repository's public guidance. No automatic execution or release is authorized.
+<!-- /masterci-fleet-policy:v1 -->
