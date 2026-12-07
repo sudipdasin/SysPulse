@@ -13,6 +13,9 @@
 using namespace syspulse::native;
 namespace fs=std::filesystem;
 static std::string homePath;
+static bool corruptSync=false, corruptDirSync=false, injected=false;
+extern "C" int __real_fsync(int);
+extern "C" int __wrap_fsync(int fd){struct stat st{};if(corruptSync&&!injected&&!fstat(fd,&st)&&S_ISREG(st.st_mode)){injected=true;const char bad='X';if(pwrite(fd,&bad,1,0)!=1)std::abort();}if(corruptDirSync&&!injected&&!fstat(fd,&st)&&S_ISDIR(st.st_mode)){injected=true;int f=openat(fd,".syspulse-native-appearance",O_WRONLY|O_NOFOLLOW|O_CLOEXEC);const char bad='X';if(f<0||pwrite(f,&bad,1,0)!=1)std::abort();close(f);}return __real_fsync(fd);}
 extern "C" passwd* __wrap_getpwuid(uid_t uid){static passwd pw{};if(uid!=getuid()||homePath.empty())return nullptr;pw.pw_uid=uid;pw.pw_dir=homePath.data();return &pw;}
 int main(){if(!getuid()||geteuid()!=getuid())return 77;char temp[]="/tmp/sp-pref-test-XXXXXX";if(!mkdtemp(temp))return 1;homePath=temp;struct Guard{~Guard(){std::error_code ec;fs::remove_all(homePath,ec);}} guard;
  unsigned n=0;auto check=[&](bool ok){++n;if(!ok)throw std::runtime_error("check "+std::to_string(n));};try{
@@ -21,6 +24,9 @@ int main(){if(!getuid()||geteuid()!=getuid())return 77;char temp[]="/tmp/sp-pref
  check(saveAppearance({AppearanceTheme::Dark,false}));check(loadAppearance().theme==AppearanceTheme::Dark&&!loadAppearance().artwork);check(saveAppearance({AppearanceTheme::Light,true}));check(loadAppearance().theme==AppearanceTheme::Light&&loadAppearance().artwork);
  for(int s:{100,125,150,175,200,0}){check(saveGuiScalePreference(s));check(loadGuiScalePreference()==s);}check(!saveGuiScalePreference(110));
  private_preferences::Fd d(open(home.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC));check(d.n>=0);auto read=private_preferences::readRecord(d.n,appearance.filename().c_str(),8,8);check(read.has_value());check(!private_preferences::publish(d.n,appearance.filename().c_str(),"SPUI120\n",nullptr));check(loadAppearance().theme==AppearanceTheme::Light);
+ corruptSync=true;check(!saveAppearance({AppearanceTheme::Dark,true}));corruptSync=false;check(injected);check(loadAppearance().theme==AppearanceTheme::Light);
+ injected=false;corruptDirSync=true;check(!saveAppearance({AppearanceTheme::Dark,true}));corruptDirSync=false;check(injected);check(!saveAppearance({AppearanceTheme::Dark,true}));fs::remove(appearance);
+ check(!private_preferences::publish(d.n,"oversized",std::string(65,'a'),nullptr));check(!fs::exists(home/"oversized"));
  check(saveAppearance({AppearanceTheme::Dark,true}));check(!private_preferences::publish(d.n,appearance.filename().c_str(),"SPUI110\n",&read->info));check(loadAppearance().theme==AppearanceTheme::Dark);
  for(const auto& item:{appearance,scale}){chmod(item.c_str(),04600);check(!private_preferences::readRecord(d.n,item.filename().c_str(),1,64));check(item==appearance?!saveAppearance({AppearanceTheme::Light,true}):!saveGuiScalePreference(125));chmod(item.c_str(),0600);}
  check(setAutomaticUpdateEnabled(true));chmod(flag.c_str(),04600);check(!automaticUpdateEnabled());check(!setAutomaticUpdateEnabled(true));check(!setAutomaticUpdateEnabled(false));chmod(flag.c_str(),0600);check(setAutomaticUpdateEnabled(false));

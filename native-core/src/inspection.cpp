@@ -2,6 +2,7 @@
 #include "syspulse/native/inspection.hpp"
 #include <algorithm>
 #include <charconv>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -14,11 +15,12 @@ namespace syspulse::native {
 namespace {
 using S=std::string_view; using U=std::uint64_t;
 constexpr std::size_t inputLimit=1024*1024, rowLimit=4096;
-S token(S& s){const auto p=s.find_first_not_of(" \t\r");if(p==S::npos){s={};return {};}
-    s.remove_prefix(p);const auto e=s.find_first_of(" \t\r");auto t=s.substr(0,e);s=e==S::npos?S{}:s.substr(e);return t;}
+S token(S& s){const auto p=s.find_first_not_of(" \t\r\n");if(p==S::npos){s={};return {};}
+    s.remove_prefix(p);const auto e=s.find_first_of(" \t\r\n");auto t=s.substr(0,e);s=e==S::npos?S{}:s.substr(e);return t;}
 S line(S& s){const auto e=s.find('\n');auto t=s.substr(0,e);s=e==S::npos?S{}:s.substr(e+1);return t;}
 std::optional<U> num(S s){U n{};if(s.empty())return {};auto r=std::from_chars(s.data(),s.data()+s.size(),n);if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size())return {};return n;}
-bool nameOk(S n){return !n.empty()&&n.size()<=128&&n.find_first_of("/\t\r\n ")==S::npos;}
+bool nameOk(S n){return !n.empty()&&n.size()<=128&&n!="."&&n!=".."&&std::none_of(n.begin(),n.end(),[](unsigned char c){return c<=32||c==127||c=='/';});}
+bool numericTail(S s){for(auto t=token(s);!t.empty();t=token(s))if(!num(t))return false;return true;}
 #if defined(__linux__)
 std::optional<std::string> readFile(const std::string& path,std::size_t limit){
     auto* f=std::fopen(path.c_str(),"rb");if(!f)return {};
@@ -29,16 +31,18 @@ std::optional<std::string> readFile(const std::string& path,std::size_t limit){
 #endif
 }
 std::vector<CpuCore> parseCores(S text){std::vector<CpuCore> out;std::set<std::string> seen;if(text.size()>inputLimit)return out;
-    while(!text.empty()&&out.size()<rowLimit){auto l=line(text);auto id=token(l);if(id.size()<4||id.substr(0,3)!="cpu"||!num(id.substr(3)))continue;
+    while(!text.empty()&&out.size()<rowLimit){auto l=line(text);auto id=token(l);if(id.size()<4||id.substr(0,3)!="cpu")continue;
+        const auto suffix=id.substr(3);const auto index=num(suffix);
+        if(!index||*index>UINT32_MAX||(suffix.size()>1&&suffix.front()=='0'))continue;
         std::string key(id);if(!seen.insert(key).second)return {};
         auto ticks=parseLinuxCpu("cpu "+std::string(l));if(ticks)out.push_back({key,*ticks});}return out;}
 std::vector<Disk> parseDisks(S text){std::vector<Disk> out;std::set<std::string> seen;if(text.size()>inputLimit)return out;
     while(!text.empty()&&out.size()<rowLimit){auto l=line(text);auto major=num(token(l)),minor=num(token(l));auto name=token(l);if(!major||!minor||!nameOk(name))continue;
-        std::array<U,11> f{};bool ok=true;for(auto& v:f){auto n=num(token(l));if(!n){ok=false;break;}v=*n;}if(!ok)continue;
+        std::array<U,11> f{};bool ok=true;for(auto& v:f){auto n=num(token(l));if(!n){ok=false;break;}v=*n;}if(!ok||!numericTail(l))continue;
         std::string key(name);if(!seen.insert(key).second)return {};out.push_back({key,f[2],f[6],f[9]});}return out;}
 std::vector<Network> parseNetwork(S text){std::vector<Network> out;std::set<std::string> seen;if(text.size()>inputLimit)return out;
     while(!text.empty()&&out.size()<rowLimit){auto l=line(text);auto colon=l.find(':');if(colon==S::npos)continue;auto left=l.substr(0,colon);auto name=token(left);if(!nameOk(name)||!token(left).empty())continue;l.remove_prefix(colon+1);
-        std::array<U,16> f{};bool ok=true;for(auto& v:f){auto n=num(token(l));if(!n){ok=false;break;}v=*n;}if(!ok)continue;
+        std::array<U,16> f{};bool ok=true;for(auto& v:f){auto n=num(token(l));if(!n){ok=false;break;}v=*n;}if(!ok||!numericTail(l))continue;
         std::string key(name);if(!seen.insert(key).second)return {};out.push_back({key,f[0],f[8]});}return out;}
 std::optional<Process> parseProcess(S text){if(text.empty()||text.size()>65536)return {};const auto left=text.find(" ("),right=text.rfind(')');if(left==S::npos||right==S::npos||right<=left+2)return {};
     auto pid=num(text.substr(0,left));if(!pid||!*pid||*pid>UINT32_MAX)return {};auto name=text.substr(left+2,right-left-2);if(name.size()>4096)return {};auto rest=text.substr(right+1);auto state=token(rest);if(state.size()!=1)return {};
@@ -52,8 +56,8 @@ Inspection inspect(std::size_t maxProcesses){Inspection r;r.system=collect();
     if(auto s=readFile("/proc/diskstats",inputLimit)){r.disks=parseDisks(*s);r.diskAvailable=!r.disks.empty();}
     if(auto s=readFile("/proc/net/dev",inputLimit)){r.networks=parseNetwork(*s);r.networkAvailable=!r.networks.empty();}
     if(auto* dir=opendir("/proc")){r.processAvailable=true;maxProcesses=std::min(maxProcesses,rowLimit);std::size_t examined=0;
-        while(auto* e=readdir(dir)){auto p=num(e->d_name);if(!p||!*p||*p>UINT32_MAX)continue;if(examined++>=rowLimit||r.processes.size()>=maxProcesses){r.processTruncated=true;break;}
-            if(auto s=readFile(std::string("/proc/")+e->d_name+"/stat",65536)){auto row=parseProcess(*s);if(row&&row->pid==*p)r.processes.push_back(std::move(*row));}}
+        for(;;){errno=0;auto* e=readdir(dir);if(!e){if(errno)r.processTruncated=true;break;}auto p=num(e->d_name);if(!p||!*p||*p>UINT32_MAX)continue;if(examined++>=rowLimit||r.processes.size()>=maxProcesses){r.processTruncated=true;break;}
+            if(auto s=readFile(std::string("/proc/")+e->d_name+"/stat",65536)){auto row=parseProcess(*s);if(row&&row->pid==*p)r.processes.push_back(std::move(*row));else r.processTruncated=true;}else r.processTruncated=true;}
         closedir(dir);std::sort(r.processes.begin(),r.processes.end(),[](const auto& a,const auto& b){return a.pid<b.pid;});}
 #else
     (void)maxProcesses;

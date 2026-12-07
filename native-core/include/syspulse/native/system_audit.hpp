@@ -16,5 +16,6 @@ struct UsbPowerEvidence {unsigned devices{},forcedOn{},automatic{},active{},susp
 void observeUsbPower(UsbPowerEvidence&,std::string_view policy,std::string_view runtime);
 std::string usbPowerEvidenceReport(const UsbPowerEvidence&);
 std::string liveUsbPowerReport();
+std::string failedUnitDetails(std::string_view);
 std::string sourceDerivedAudit();
 }

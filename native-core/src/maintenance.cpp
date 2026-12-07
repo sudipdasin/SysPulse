@@ -42,7 +42,7 @@ std::optional<Command> commandFor(Operation a,const std::string& unit){
         if(critical&&a!=Operation::StartSystemService)return {};
         return Command{"/usr/bin/pkexec",{"/usr/bin/systemctl","--system","--no-ask-password","--no-pager",a==Operation::StartSystemService?"start":a==Operation::StopSystemService?"stop":"restart",unit},true};
     }
-    if(a==Operation::OfflineInfo){if(!offlinePath(unit))return {};return Command{"/usr/bin/udisksctl",{"info","--block-device",unit},false};}
+    if(a==Operation::OfflineInfo){if(!unit.empty()&&!offlinePath(unit))return {};return Command{"/usr/bin/busctl",{"--system","--json=short","--timeout=3s","--allow-interactive-authorization=no","call","org.freedesktop.UDisks2","/org/freedesktop/UDisks2","org.freedesktop.DBus.ObjectManager","GetManagedObjects"},false};}
     if(a==Operation::OfflineCheck||a==Operation::OfflineRepair){if(!offlineObject(unit)||(a==Operation::OfflineRepair&&unit.rfind("/org/freedesktop/UDisks2/block_devices/loop",0)==0))return {};return Command{"/usr/bin/gdbus",{"call","--system","--dest","org.freedesktop.UDisks2","--object-path",unit,"--method",a==Operation::OfflineCheck?"org.freedesktop.UDisks2.Filesystem.Check":"org.freedesktop.UDisks2.Filesystem.Repair","--timeout","1800","{}"},false};}
     if(a==Operation::ApplyUpgrade||a==Operation::ApplyRepair){if(!validPlanToken(unit))return {};return Command{"/usr/bin/pkexec",{"/usr/bin/syspulse-native-package-helper",a==Operation::ApplyUpgrade?"upgrade":"repair",unit},true};}
     if(a==Operation::InstallNativeUpdate){if(!validPlanToken(unit))return {};return Command{"/usr/bin/pkexec",{"/usr/bin/syspulse-native-update-helper",unit},true};}
@@ -57,7 +57,7 @@ std::optional<Command> commandFor(Operation a,const std::string& unit){
     case Operation::VerifyPackageRecovery:return Command{"/usr/bin/pkexec",{"/usr/bin/syspulse-native-admin-session","--package-recovery-health"},true};
     case Operation::CreateSystemSnapshot:return Command{"/usr/bin/pkexec",{"/usr/bin/syspulse-native-admin-session","--create-system-snapshot"},true};
     case Operation::ProtectedRootScan:return Command{"/usr/bin/pkexec",{"/usr/bin/syspulse-native-admin-session","--protected-root-scan"},true};
-    case Operation::OfflineInventory:return Command{"/usr/bin/lsblk",{"--json","--list","--output","PATH,UUID,FSTYPE,MAJ:MIN,TYPE,RO,MOUNTPOINTS,SIZE"},false};
+    case Operation::OfflineInventory:return Command{"/usr/bin/lsblk",{"--json","--list","--bytes","--output","PATH,UUID,FSTYPE,MAJ:MIN,TYPE,RO,MOUNTPOINTS,SIZE"},false};
     case Operation::ListFailedUserServices:case Operation::ListFailedSystemServices:return Command{"/usr/bin/systemctl",{a==Operation::ListFailedSystemServices?"--system":"--user","--no-ask-password","--no-pager","--plain","--no-legend","list-units","--type=service","--state=failed"},false};
     case Operation::ListSystemServices:return Command{"/usr/bin/systemctl",{"--system","--no-pager","--plain","--no-legend","list-units","--type=service","--all"},false};
     case Operation::NetworkStatus:return Command{"/usr/bin/ip",{"-brief","address","show"},false};
@@ -170,7 +170,7 @@ if(pid_>0){int status;waitpid(pid_,&status,WNOHANG);}
 }
 namespace {
 bool ordinaryRequired(const Command& c){
-    if(c.admin||c.exe=="/usr/bin/gdbus"||c.exe=="/usr/bin/xfconf-query")return true;
+    if(c.admin||c.exe=="/usr/bin/gdbus"||c.exe=="/usr/bin/busctl"||c.exe=="/usr/bin/xfconf-query")return true;
     if(c.exe=="/usr/bin/systemctl"&&c.args.size()>=5&&c.args.front()=="--user"&&(c.args[3]=="start"||c.args[3]=="stop"||c.args[3]=="restart"))return true;
     if(c.exe=="/usr/bin/nmcli"&&c.args.size()==3)return true;
     if(c.exe=="/usr/bin/powerprofilesctl"&&c.args.size()==2&&c.args.front()=="set")return true;
@@ -178,7 +178,7 @@ bool ordinaryRequired(const Command& c){
 }
 bool permitted(const Command& c){
     const auto match=[&](const std::optional<Command>& a){return a&&a->exe==c.exe&&a->args==c.args&&a->admin==c.admin;};
-    for(auto op:{Operation::Audit,Operation::PreviewClean,Operation::Refresh,Operation::Clean,Operation::ListServices,Operation::CheckPackages,Operation::ConfigurePackages,Operation::PreviewUpgrade,Operation::ApplyUpgrade,Operation::PreviewRepair,Operation::ApplyRepair,Operation::DiskInventory,Operation::FailedServices,Operation::PreviewTrim,Operation::TrimRoot,Operation::EnableCompression,Operation::DisableCompression,Operation::ListSystemServices,Operation::NetworkStatus,Operation::NetworkRoutes,Operation::SocketStatus,Operation::WifiStatus,Operation::WifiEnable,Operation::WifiDisable,Operation::PowerStatus,Operation::PowerBalanced,Operation::PowerSaver,Operation::PowerPerformance,Operation::JournalErrors,Operation::KernelErrors,Operation::DiagnoseJournal,Operation::FirewallStatus,Operation::TimerStatus,Operation::BootTiming,Operation::CompositorStatus,Operation::CompositorEnable,Operation::CompositorDisable,Operation::TrimTimerStatus,Operation::TrimTimerEnable,Operation::TrimTimerDisable,Operation::OfflineInventory,Operation::ListFailedUserServices,Operation::ListFailedSystemServices})if(match(commandFor(op)))return true;
+    for(auto op:{Operation::Audit,Operation::PreviewClean,Operation::Refresh,Operation::Clean,Operation::ListServices,Operation::CheckPackages,Operation::ConfigurePackages,Operation::PreviewUpgrade,Operation::ApplyUpgrade,Operation::PreviewRepair,Operation::ApplyRepair,Operation::DiskInventory,Operation::FailedServices,Operation::PreviewTrim,Operation::TrimRoot,Operation::EnableCompression,Operation::DisableCompression,Operation::ListSystemServices,Operation::NetworkStatus,Operation::NetworkRoutes,Operation::SocketStatus,Operation::WifiStatus,Operation::WifiEnable,Operation::WifiDisable,Operation::PowerStatus,Operation::PowerBalanced,Operation::PowerSaver,Operation::PowerPerformance,Operation::JournalErrors,Operation::KernelErrors,Operation::DiagnoseJournal,Operation::FirewallStatus,Operation::TimerStatus,Operation::BootTiming,Operation::CompositorStatus,Operation::CompositorEnable,Operation::CompositorDisable,Operation::TrimTimerStatus,Operation::TrimTimerEnable,Operation::TrimTimerDisable,Operation::OfflineInventory,Operation::OfflineInfo,Operation::ListFailedUserServices,Operation::ListFailedSystemServices})if(match(commandFor(op)))return true;
     if(c.args.size()==11&&(match(commandFor(Operation::OfflineCheck,c.args[5]))||match(commandFor(Operation::OfflineRepair,c.args[5]))))return true;
     return !c.args.empty()&&(match(commandFor(Operation::OfflineInfo,c.args.back()))||match(commandFor(Operation::StartService,c.args.back()))||match(commandFor(Operation::StopService,c.args.back()))||match(commandFor(Operation::RestartUserService,c.args.back()))||match(commandFor(Operation::StartSystemService,c.args.back()))||match(commandFor(Operation::StopSystemService,c.args.back()))||match(commandFor(Operation::RestartSystemService,c.args.back()))||match(commandFor(Operation::ApplyUpgrade,c.args.back()))||match(commandFor(Operation::ApplyRepair,c.args.back())));
 }

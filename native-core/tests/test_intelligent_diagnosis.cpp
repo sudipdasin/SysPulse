@@ -1,14 +1,50 @@
+#include "syspulse/native/xfce_audit.hpp"
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "syspulse/native/intelligent_diagnosis.hpp"
 #include <iostream>
 #include <cstdlib>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 using namespace syspulse::native;
 unsigned n{};
 void checkAt(bool b,int line){++n;if(!b){std::cerr<<"failed assertion "<<n<<" at line "<<line<<'\n';std::exit(1);}}
 #define check(...) checkAt((__VA_ARGS__),__LINE__)
 int main(){
+    using State=DesktopEntryEvidence::State;
+    check(desktopEntryEvidence("[Desktop Entry]\nType=Application\nHidden=true\n").state==State::Excluded);
+    check(desktopEntryEvidence("[Desktop Entry]\nType=Application\nOnlyShowIn=GNOME;\nExec=app\n").state==State::Excluded);
+    check(desktopEntryEvidence("[Desktop Entry]\nType=Application\nNotShowIn=XFCE;\nExec=app\n").state==State::Excluded);
+    check(desktopEntryEvidence("[Desktop Entry]\nType=Application\nOnlyShowIn=XFCE;\nTryExec=/usr/bin/foo\nExec=foo %U\n").executable=="foo");
+    check(desktopEntryEvidence("[Desktop Entry]\nType=Application\nDBusActivatable=true\n").state==State::BusActivated);
+    check(desktopEntryEvidence("[Desktop Entry]\nType=Application\nExec=\"/opt/My App/run\" --flag\n").executable=="/opt/My App/run");
+    check(desktopEntryEvidence("[Desktop Entry]\nType=Application\nExec=foo\nExec=bar\n").state==State::Unknown);
+    check(desktopEntryEvidence("[Desktop Entry]\nType=Application\nExec=../foo\n").state==State::Unknown);
+    check(desktopEntryEvidence("[Desktop Entry]\nType=Application\nExec=$HOME/foo\n").state==State::Unknown);
+    check(desktopEntryEvidence("[Desktop Entry]\nType=Application\nOnlyShowIn=XFCE;\nNotShowIn=XFCE;\nExec=foo\n").state==State::Unknown);
+    check(desktopEntryEvidence("[Desktop Entry]\nType=Application\nExec=foo\n[Desktop Action Foo]\nExec=bar\n").executable=="foo");
+    check(xfceIdArray("Value is an array with 2 items:\n\n1\n2\n")==std::vector<unsigned>({1,2}));
+    check(xfceIdArray("7\n")==std::vector<unsigned>({7}));
+    check(!xfceIdArray("Value is an array with 2 items:\n1\n1\n"));
+    check(!xfceIdArray("Value is an array with 2 items:\n1\n"));
+    check(!xfceIdArray("1\n2\n"));
+    check(!xfceIdArray("0\n"));
+    check(xfceModuleName("pulseaudio-plugin")&&!xfceModuleName("../evil")&&!xfceModuleName("foo.so"));
+
+    auto cfg=xfcePropertyEvidence("/panels\n/panels/panel-1/plugin-ids\n/panels/panel-1/size\n/panels/panel-2/plugin-ids\n");
+    check(cfg.complete&&cfg.paths==4&&cfg.panelRoot&&cfg.panelPluginLists==2);
+    cfg=xfcePropertyEvidence("/panels/panel-1/plugin-ids\n/panels/panel-1/plugin-ids\n");check(!cfg.complete&&cfg.panelPluginLists==1);
+    cfg=xfcePropertyEvidence("/panels/panel-xyz/plugin-ids\n/panels/panel-1/plugin-ids/extra\n");check(cfg.complete&&cfg.panelPluginLists==0);
+    cfg=xfcePropertyEvidence("bad path\n/panels\n");check(!cfg.complete&&cfg.panelRoot);
+    check(!xfcePropertyEvidence(std::string(65537,'x')).complete);
+    check(!xfcePropertyEvidence(std::string("/a\0/b",5)).complete);
+    check(xfcePropertyEvidence("").complete&&xfcePropertyEvidence("").paths==0);
+    auto ses=xfceSessionSignals("xfce4-panel: error loading plugin\nxfwm4: running\nUnrelated error\nxfsettingsd WARNING\n");
+    check(ses.lines==4&&ses.componentWarnings==2&&!ses.partial);
+    check(xfceSessionSignals(std::string(131073,'x')).partial);
+    check(xfceSessionSignals(std::string(4097,'x')).partial);
+    check(xfceBusReply("b true\n")==true);check(xfceBusReply("b false\n")==false);check(!xfceBusReply("true"));check(!xfceBusReply("b true\nb false"));
+
     check(pointerInteger("400\n")==400);check(pointerInteger(" 8 ")==8);check(pointerInteger("0")==0);
     for(auto s:{"","-1","8, 1","8junk","9999999999","1\n2","+8","hello"})check(!pointerInteger(s));
     auto d=pointerDevices("Virtual core XTEST pointer id=4 [slave  pointer (2)]\nPrivate Mouse id=10 [slave  pointer (2)]\nPrivate Touchpad id=12 [slave  pointer (2)]\nKeyboard id=13 [slave keyboard (3)]\nDuplicate id=10 [slave  pointer (2)]\nInvalid id=999999999 [slave  pointer (2)]\n");check(d.size()==2);check(d[0].id==10&&!d[0].touchpad);check(d[1].id==12&&d[1].touchpad);
@@ -111,6 +147,11 @@ int main(){
     auto envelope=synthesisRequest(local,five);check(envelope&&envelope->find("/private/path")==envelope->npos&&envelope->find("secret-token")==envelope->npos&&envelope->find("null")!=envelope->npos);
     check(envelope&&validSynthesisEnvelope(*envelope));
     for(auto invalid:{R"({"consent":false,"states":["hold","unknown","unknown","flagged","unknown","unknown","unknown"],"votes":[[3],[3],null,null,null]})",R"({"consent":true,"states":["hold","unknown","unknown","flagged","unknown","unknown","unknown"],"votes":[[3],null,null,null,null]})",R"({"consent":true,"states":["hold","unknown","unknown","flagged","unknown","unknown","unknown"],"votes":[[3,3],[3],null,null,null]})",R"({"consent":true,"states":["hold","unknown","unknown","flagged","unknown","unknown","unknown"],"votes":[[3],[3],null,null,null],"raw":"secret"})",R"({"consent":true,"states":["hold","unknown","unknown","flagged","unknown","unknown","unknown"],"votes":[[7],[3],null,null,null]})"})check(!validSynthesisEnvelope(invalid));
+    check(envelope&&validSynthesisReply(*envelope,R"({"checks":[4],"successfulTiers":4,"advisoryOnly":true})"));
+    check(!validSynthesisReply(*envelope,R"({"checks":[5],"successfulTiers":4,"advisoryOnly":true})"));
+    check(!validSynthesisReply(*envelope,R"({"checks":[4],"successfulTiers":3,"advisoryOnly":true})"));
+    check(!validSynthesisReply(*envelope,R"({"checks":[4],"successfulTiers":4,"advisoryOnly":false})"));
+    check(!validSynthesisReply(*envelope,"malformed"));
     auto synthesized=admitSynthesis(local,five,R"({"checks":[4],"successfulTiers":4,"advisoryOnly":true})");check(synthesized&&synthesized->checks.size()==3);
     auto omitted=admitSynthesis(local,five,R"({"checks":[],"successfulTiers":4,"advisoryOnly":true})");check(omitted&&omitted->checks.size()==2);
     for(auto bad:{R"({"checks":[5],"successfulTiers":4,"advisoryOnly":true})",R"({"checks":[3,3],"successfulTiers":4,"advisoryOnly":true})",R"({"checks":[3],"successfulTiers":5,"advisoryOnly":true})",R"({"checks":[3],"successfulTiers":4,"advisoryOnly":false})",R"({"checks":[3],"successfulTiers":4,"advisoryOnly":true,"command":"sudo"})"})check(!admitSynthesis(local,five,bad));
@@ -223,5 +264,37 @@ int main(){
     trial={};trial.press(0xfffffff0u);trial.release(0x10u);check(trial.longestHoldMs==32);
     std::mt19937 rng(41);for(unsigned i=0;i<10000;++i){std::string s;for(unsigned j=0,len=rng()%100;j<len;++j)s+=char(rng()%256);auto z=pointerInteger(s);check(!z||*z>=0);check(pointerDevices(s).size()<=16);check(inputUpdateHistory(s).size()<=16);(void)pointerProperties(s);(void)inputLogSignals(s);}
     check(std::string(diagnosticResearchUrl()).find("https://www.google.com/search?q=")==0);
+    // Production orchestration with all five provider-availability combinations.
+    // No network calls, privileged mutations or hidden retries in these fixtures.
+    const std::string pipelineLocal="Storage safety: HOLD\nPackages: REVIEW\nCPU/RAM: UNKNOWN\nRoot capacity: OK\n";
+    for(unsigned mask=0;mask<32;++mask)for(unsigned failure=0;failure<3;++failure){
+        AdvisoryPipelineServices svc;svc.enabled.fill(true);
+        std::array<unsigned,5> calls{};unsigned researchCalls=0,synthCalls=0,followCalls=0,accepted=0;
+        for(unsigned i=0;i<5;++i)if(mask&(1u<<i))++accepted;
+        svc.research=[&]()->std::string{++researchCalls;if(failure==1)throw std::runtime_error("fixture research");return "PUBLIC FIXTURE\n";};
+        svc.provider=[&](unsigned i)->std::optional<std::set<unsigned>>{++calls[i];if(mask&(1u<<i))return std::set<unsigned>{0,3,4};if(failure==0)return {};if(failure==1)throw std::runtime_error("fixture provider");return std::set<unsigned>{3,8};};
+        svc.synthesis=[&](std::string_view body)->std::optional<std::string>{++synthCalls;check(validSynthesisEnvelope(body));if(failure==1)throw std::runtime_error("fixture synth");if(failure==2)return "{malformed";return {};};
+        svc.followup=[&]()->std::string{++followCalls;if(failure==2)throw std::runtime_error("fixture followup");return "Storage safety: OK\nPackages: OK\n";};
+        const auto output=runAdvisoryPipeline(pipelineLocal,true,svc);
+        check(output.find(std::to_string(accepted)+"/5 online advisory responses accepted")!=output.npos);
+        check(output.find("Local priority: Review storage")!=output.npos&&output.find("Local priority: Inspect package")!=output.npos);
+        check(output.find("FULL LOCAL REPORT\n"+pipelineLocal)!=output.npos);
+        check((output.find("Corroborated read-only suggestion: Measure memory")!=output.npos)==(accepted>=2));
+        check(researchCalls==1&&synthCalls==1&&followCalls==1);
+        for(auto c:calls)check(c==1);
+        if(failure==2)check(output.find("Original local priorities retained")!=output.npos);
+        if(failure==1)check(output.find("Public research failed")!=output.npos);
+        if(mask==0)check(output.find("Local evidence only")!=output.npos);
+    }
+    {
+        AdvisoryPipelineServices svc;svc.enabled.fill(true);unsigned calls=0;
+        svc.research=[&]()->std::string{++calls;throw std::runtime_error("unexpected");};
+        svc.provider=[&](unsigned)->std::optional<std::set<unsigned>>{++calls;return {};};
+        svc.synthesis=[&](std::string_view)->std::optional<std::string>{++calls;return {};};
+        auto localOnly=runAdvisoryPipeline(pipelineLocal,false,svc);check(calls==0&&localOnly.find(pipelineLocal)!=localOnly.npos);
+        auto missing=runAdvisoryPipeline("",true,svc);check(calls==0&&missing.find("UNAVAILABLE")!=missing.npos);
+        svc.enabled.fill(false);svc.research={};svc.synthesis={};svc.followup=[] {return std::string{};};
+        auto disabled=runAdvisoryPipeline(pipelineLocal,true,svc);check(calls==0&&disabled.find("Original local priorities retained")!=disabled.npos);
+    }
     std::cout<<n<<" assertions passed\n";
 }

@@ -1,5 +1,9 @@
+#include "syspulse/native/xfce_audit.hpp"
+#include "syspulse/native/knowledge.hpp"
+#include "syspulse/native/diagnosis_report.hpp"
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "syspulse/native/intelligent_diagnosis.hpp"
+#include "syspulse/native/adaptive_ai.hpp"
 #include "syspulse/native/system_audit.hpp"
 #include "syspulse/native/whole_system.hpp"
 #include "syspulse/native/autonomous_repair.hpp"
@@ -12,6 +16,10 @@
 #include "syspulse/native/kernel_evidence.hpp"
 #include <thread>
 #include <future>
+#include <libxml/HTMLparser.h>
+#include <ctime>
+#include <iomanip>
+#include <stdexcept>
 #include <iostream>
 #include "syspulse/native/learning.hpp"
 #include "syspulse/native/storage_recovery.hpp"
@@ -72,6 +80,61 @@ void add(InputSignals& a,const InputSignals& b){a.debounce+=b.debounce;a.reconne
 void logSummary(std::ostringstream& out,const char* label,const std::optional<std::string>& data,InputSignals& all){out<<label<<": ";if(!data||data->empty()){out<<"unavailable or empty (not proof of health).\n";return;}auto signals=inputLogSignals(*data);add(all,signals);out<<"bounded sample; input signals: chatter "<<signals.debounce<<", reconnect "<<signals.reconnect<<", driver "<<signals.driver<<", dropped "<<signals.dropped<<", lifecycle "<<signals.lifecycle<<", GTK theme errors "<<signals.themeErrors<<".\n";}
 std::string presence(const char* path){struct stat st{};if(lstat(path,&st)==0)return S_ISREG(st.st_mode)?"present":"present (non-regular)";return errno==ENOENT?"not found":"unknown";}
 std::optional<int> readSetting(const char* key){auto result=captureDiagnosticInspection({"/usr/bin/xfconf-query","-c","xsettings","-p",key},true);return result?pointerInteger(*result):std::nullopt;}
+}
+XfcePropertyEvidence xfcePropertyEvidence(std::string_view raw){
+    XfcePropertyEvidence e;if(raw.size()>65536||raw.find('\0')!=raw.npos)return e;
+    std::set<std::string> paths;bool valid=true;
+    while(!raw.empty()){
+        auto row=trim(line(raw));if(row.empty())continue;
+        if(row.size()>512||row.front()!='/'||!std::all_of(row.begin(),row.end(),[](unsigned char c){return c>=33&&c<=126;})){valid=false;continue;}
+        if(paths.size()>=1024){valid=false;break;}
+        if(!paths.emplace(row).second){valid=false;continue;}
+        if(row=="/panels")e.panelRoot=true;
+        constexpr std::string_view prefix="/panels/panel-",suffix="/plugin-ids";
+        if(row.rfind(prefix,0)==0&&row.size()>prefix.size()+suffix.size()&&row.substr(row.size()-suffix.size())==suffix){
+            auto id=row.substr(prefix.size(),row.size()-prefix.size()-suffix.size());
+            if(id.size()<=9&&std::all_of(id.begin(),id.end(),[](char c){return c>='0'&&c<='9';}))++e.panelPluginLists;
+        }
+    }e.paths=static_cast<unsigned>(paths.size());e.complete=valid;return e;
+}
+XfceSessionSignals xfceSessionSignals(std::string_view raw){
+    XfceSessionSignals e;if(raw.size()>131072||raw.find('\0')!=raw.npos){e.partial=true;return e;}
+    while(!raw.empty()){
+        auto row=line(raw);if(row.empty())continue;
+        if(e.lines>=4096){e.partial=true;break;}
+        ++e.lines;if(row.size()>4096){e.partial=true;continue;}
+        auto l=lower(row);auto has=[&](std::string_view x){return l.find(x)!=l.npos;};
+        bool component=has("xfce4-panel")||has("xfdesktop")||has("xfwm4")||has("xfce4-session")||has("xfsettingsd")||has("xfconfd")||has("xfce4-notifyd")||has("thunar");
+        bool warning=has("warning")||has("critical")||has("error")||has("failed")||has("segfault");
+        if(component&&warning)++e.componentWarnings;
+    }return e;
+}
+std::optional<bool> xfceBusReply(std::string_view raw){auto v=trim(raw);if(v=="b true")return true;if(v=="b false")return false;return {};}
+namespace {
+std::string desktopSessionEvidence(){
+    std::ostringstream out;out<<"XFCE DESKTOP SESSION EVIDENCE (read-only)\n";
+    auto desktop=std::getenv("XDG_CURRENT_DESKTOP");bool xfce=false;
+    if(desktop){std::string_view names=desktop;while(!names.empty()){auto end=names.find(':');if(lower(names.substr(0,end))=="xfce")xfce=true;if(end==names.npos)break;names.remove_prefix(end+1);}}
+    if(!xfce)return out.str()+"XFCE session identity not established; configuration probes skipped. Not a fault.\n";
+    const std::string expected="unix:path=/run/user/"+std::to_string(getuid())+"/bus";
+    const auto* address=std::getenv("DBUS_SESSION_BUS_ADDRESS");
+    if(!address||std::string_view(address)!=expected)return out.str()+"Standard local session bus not established; configuration probes skipped. Not a fault.\n";
+    auto reply=captureDiagnosticInspection({"/usr/bin/busctl","--user","--timeout=2s","--no-pager","--allow-interactive-authorization=no","call","org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus","NameHasOwner","s","org.freedesktop.DBus"},true);
+    auto bus=reply?xfceBusReply(*reply):std::nullopt;
+    if(!bus.value_or(false))return out.str()+"D-Bus reply unavailable or not established; configuration probes skipped. Not proof of failure.\n";
+    out<<"D-Bus: local bus responded; component function not verified.\n";
+    std::string panelPaths;
+    for(const char* channel:{"xfce4-panel","xfwm4","xsettings","xfce4-session","thunar","xfce4-desktop"}){
+        auto raw=captureDiagnosticInspection({"/usr/bin/xfconf-query","-c",channel,"-l"},true);
+        out<<"Configuration channel "<<channel<<": ";if(!raw){out<<"UNKNOWN (unavailable)\n";continue;}
+        auto e=xfcePropertyEvidence(*raw);out<<e.paths<<" distinct property paths ("<<(e.complete?"bounded sample":"partial or rejected")<<")";
+        if(std::string_view(channel)=="xfce4-panel"&&e.complete)panelPaths=*raw;
+        if(std::string_view(channel)=="xfce4-panel")out<<"; panel root "<<(e.panelRoot?"observed":"not observed")<<"; plugin-list property paths "<<e.panelPluginLists;
+        out<<". Not a configuration validity or function test.\n";
+    }
+    out<<xfceAdditionalEvidence(panelPaths);
+    out<<"Review affected component, live behavior and backup before any setting change. No reset or restart.\n";return out.str();
+}
 }
 InputSignals inputLogSignals(std::string_view s){InputSignals out;if(s.size()>262144)return out;while(!s.empty()){auto row=line(s);if(row.size()>16384)continue;const auto l=lower(row);const auto has=[&](std::string_view x){return l.find(x)!=l.npos;};const bool input=has("libinput")||has("touchpad")||has("mouse")||has("i8042")||has("psmouse")||has("hid-generic")||has("usbhid")||has("input device");if(has("spurious button")||has("spurious release")||(input&&(has("debounc")||has("button chatter"))))++out.debounce;if(has("theme parsing error")||has("gtk-css-provider-error"))++out.themeErrors;if(input&&has("(ii)")&&(has("device removed")||has("adding input device")||has("is tagged by udev")))++out.lifecycle;else if(input&&(has("disconnect")||has("reconnect")||has("device removed")||has("reset full-speed")||has("reset low-speed")))++out.reconnect;if(input&&(has("failed")||has("error")||has("timeout")||has("not responding")))++out.driver;if(input&&(has("syn_dropped")||has("event dropped")||has("event queue overflow")))++out.dropped;}return out;}
 InputJournalEvidence inputJournalEvidence(std::string_view data,std::set<std::string>& cursors){
@@ -494,7 +557,7 @@ SymptomAcceptance acceptGuidedPointerTrial(GuidedPointerTrial& trial,bool resolv
     return SymptomAcceptance::Recorded;
 }
 GuidedPointerTrial applyGuidedPointerTrial(PointerRepair p){
-    return prepareGuidedPointerTrial(p,{[](bool pointer){return intelligentDiagnosis(pointer);},{},[](const std::string& t){auto r=savePrivateRepairReceipt(t);return r.published&&r.durable;},executePointerRepair,{}});
+    return prepareGuidedPointerTrial(p,{[](bool pointer){return intelligentDiagnosis(pointer,true);},{},[](const std::string& t){auto r=savePrivateRepairReceipt(t);return r.published&&r.durable;},executePointerRepair,{}});
 }
 SymptomAcceptance recordGuidedPointerTrial(GuidedPointerTrial& trial,bool resolved){
     PointerWriterLock lock;
@@ -592,7 +655,7 @@ std::string publicIssueResearch(){
     out<<"Compare exact installed versions, symptoms and reproducibility before considering any fix. Closed issues do not prove a fix is installed. No comment or model output executes commands. For broader discussion, open the public query manually: "<<diagnosticResearchUrl()<<"\n";
     return out.str();
 }
-std::string intelligentDiagnosis(bool pointerOnly){
+std::string intelligentDiagnosis(bool pointerOnly,bool receiptBounded){
     std::ostringstream out;out<<"SysPulse intelligent diagnosis - local evidence\nWizard: collect -> compare -> review -> authorize -> verify -> retest.\nScope: "<<(pointerOnly?"XFCE input regression":"system and XFCE input regression")<<". Read-only; no automatic repair or external upload.\n";
     if(!getuid()||getuid()!=geteuid()||getgid()!=getegid())return out.str()+"Refused: use an ordinary desktop account.\n";
     out<<storageRecoveryReport(collectStorageRecovery());if(storagePersistentHold())out<<"Persistent account storage recovery hold or unavailable private state.\n";
@@ -600,6 +663,7 @@ std::string intelligentDiagnosis(bool pointerOnly){
     struct utsname os{};if(uname(&os)==0&&safeToken(os.release))out<<"Running kernel: "<<os.release<<'\n';else out<<"Running kernel: unknown\n";
     auto distro=tail("/etc/os-release",8192);if(!distro.present)distro=tail("/usr/lib/os-release",8192);std::string_view ds=distro.bytes;while(!ds.empty()){auto row=line(ds);for(auto key:{"ID=","VERSION_ID="})if(row.rfind(key,0)==0){auto val=row.substr(std::char_traits<char>::length(key));if(val.size()>=2&&val.front()=='\"'&&val.back()=='\"')val=val.substr(1,val.size()-2);if(safeToken(val))out<<key<<val<<'\n';}}
     const auto* session=std::getenv("XDG_SESSION_TYPE");out<<"Session: "<<(session&&std::string_view(session)=="x11"?"X11":session&&std::string_view(session)=="wayland"?"Wayland":"unknown")<<'\n';
+    if(!pointerOnly&&!receiptBounded)out<<desktopSessionEvidence();
     out<<"INPUT INVESTIGATION - verify the symptom before changing anything\n";
     const auto click=readSetting("/Net/DoubleClickTime"),distance=readSetting("/Net/DoubleClickDistance"),drag=readSetting("/Net/DndDragThreshold");
     out<<"XFCE double-click time (ms): "<<show(click)<<"; upstream reference 400.\nDouble-click distance (px): "<<show(distance)<<"; reference 5.\nDrag threshold (px): "<<show(drag)<<"; reference 8.\n";
@@ -622,6 +686,14 @@ std::string intelligentDiagnosis(bool pointerOnly){
     auto previous=captureDiagnosticInspection({"/usr/bin/journalctl","--no-pager","-k","-b","-1","-n","200","-o","json","--output-fields=MESSAGE,PRIORITY,__CURSOR","--case-sensitive=no","--grep=libinput|touchpad|mouse|i8042|psmouse|hid-generic|usbhid|syn_dropped"});journalSummary("Previous boot targeted kernel input journal (max 200)",previous);
     for(const char* path:{"/var/log/Xorg.0.log","/var/log/Xorg.0.log.old"}){auto t=tail(path);logSummary(out,path,t.present?std::optional<std::string>(t.bytes):std::nullopt,signals);}
     struct passwd account{},*pw=nullptr;std::array<char,16384> accountBuf{};if(!getpwuid_r(getuid(),&account,accountBuf.data(),accountBuf.size(),&pw)&&pw&&pw->pw_dir&&pw->pw_dir[0]=='/'){for(const char* name:{"/Xorg.0.log","/Xorg.0.log.old"}){auto t=tail(std::string(pw->pw_dir)+"/.local/share/xorg"+name);logSummary(out,std::string_view(name).find(".old")!=std::string_view::npos?"User previous Xorg log":"User current Xorg log",t.present?std::optional<std::string>(t.bytes):std::nullopt,signals);}}
+    if(!pointerOnly&&!receiptBounded){
+        out<<"XFCE session log (.xsession-errors): ";
+        if(pw&&pw->pw_dir&&pw->pw_dir[0]=='/'){
+            auto t=tail(std::string(pw->pw_dir)+"/.xsession-errors");
+            if(!t.present)out<<"UNKNOWN (unavailable)\n";
+            else{auto e=xfceSessionSignals(t.bytes);out<<e.lines<<" sampled lines; "<<e.componentWarnings<<" component warning/error keyword matches; "<<(t.partial||e.partial?"partial":"bounded")<<". Not unique faults or root causes; raw lines withheld.\n";}
+        }else out<<"UNKNOWN (account directory unavailable)\n";
+    }
     out<<"HYPOTHESES AND NEXT TESTS (not a confirmed root cause)\n";
     out<<"Evidence priority: ";if(signals.debounce)out<<"button chatter observed; ";if(signals.reconnect||signals.driver||signals.dropped)out<<"input transport/driver signals observed; ";if(lock)out<<"drag-lock enabled; ";if(!changes.empty())out<<"input-stack changes recorded; ";if(pointerRepairProposal({click,distance,drag}))out<<"unusual setting candidate; ";out<<"no cause confirmed until symptom test.\n";
     if(!click||!distance||!drag||!list)out<<"Coverage gap: live XFCE or X11 configuration unavailable; do not infer default settings or offer blind repair.\n";
@@ -632,11 +704,11 @@ std::string intelligentDiagnosis(bool pointerOnly){
     if(!changes.empty())out<<"Input-stack changes exist in the log sample. Compare their timestamps with symptom onset; not proof of regression.\n";
     out<<"1. Compare external mouse vs touchpad, another USB port and a known-good mouse. Test one click, double-click, sustained drag and selection in two applications. Optional native --pointer-test window counts delivered left-button events.\n2. Use Pointer repair for a reviewed unusual-value trial; otherwise check Mouse / touchpad and Accessibility mouse keys manually.\n3. If both devices fail, compare a fresh user session and a previous installed kernel; save work first. Do not remove a kernel or input driver.\n4. If raw press/release events are needed, run a narrowly scoped libinput tool locally with authorization. Never collect keyboard events or upload raw input logs.\n5. After any authorized change rerun diagnosis and the same symptom test; command success is not repair verification.\n";
     if(!pointerOnly){out<<"SYSTEM COVERAGE AND REVIEWED REPAIR ROUTES\nUse Repair & optimize for reviewed package, service and tuning changes. GTK theme trial compares an installed stock theme with the current user theme; reversal is separate.\n";auto packages=auditPackages();out<<"Package status scan: "<<(packages.complete?"complete within parser scope":"partial/unavailable")<<", installed "<<packages.installed<<", incomplete "<<packages.incomplete<<".\n";if(packages.complete&&packages.incomplete)out<<"Review no-removal APT repair simulation in System tools; explicit authorization required for apply.\n";auto failed=captureDiagnosticInspection({"/usr/bin/systemctl","--failed","--no-legend","--no-pager","--plain"});if(failed){std::string_view f=*failed;unsigned rows=0;while(!f.empty())if(!trim(line(f)).empty())++rows;out<<"Systemd failed-unit output rows: "<<rows<<" (review exact service in Services).\n";}else out<<"Systemd failed units: unavailable.\n";
-        if(journal){out<<diagnosticReport(diagnoseJournal(*journal,true,false));}if(kernel){out<<diagnosticReport(diagnoseJournal(*kernel,true,false));}
+        if(journal){out<<"System journal classification, last 48h:\n"<<diagnosticReport(diagnoseJournal(*journal,true,false));}if(kernel){out<<"Current boot kernel classification:\n"<<diagnosticReport(diagnoseJournal(*kernel,true,false));}
         auto severe=captureDiagnosticInspection({"/usr/bin/journalctl","--no-pager","--since=7 days ago","-p","0..4","-n","200","-o","json","--output-fields=MESSAGE,PRIORITY,__CURSOR"});out<<"Priority 0-4 system journal, last 7 days (max 200; overlapping samples):\n"<<diagnosticReport(diagnoseJournal(severe.value_or(""),severe.has_value(),false));
         auto priorKernel=captureDiagnosticInspection({"/usr/bin/journalctl","--no-pager","-k","-b","-1","-p","0..4","-n","200","-o","json","--output-fields=MESSAGE,PRIORITY,__CURSOR"});out<<"Previous boot priority 0-4 kernel journal (max 200):\n"<<diagnosticReport(diagnoseJournal(priorKernel.value_or(""),priorKernel.has_value(),false));out<<healthReport(collectHealth(),collectPressure(),inspect(256));}
     out<<"RESEARCH AND TRUST\nTrust order: official documentation and version-specific maintainer issues; reproducible independently corroborated reports; community anecdotes; unverified AI suggestions. No online source is repair authority.\nUpstream: libinput button-debouncing and reporting-bugs documentation; Xfce xsettings.xml; freedesktop XSETTINGS registry. Community: Mint forum p=2825991 (similar symptoms, not proof); p=2362078 (hardware/driver hypothesis).\nWeb research queries fixed XFCE and libinput public trackers after consent; no local report, device names or logs are sent. Unverified public issue titles and comment excerpts are advisory. Online AI is advisory; only fixed diagnostic categories and public source excerpts are transmitted after consent. No automatic execution.\nCoverage limits: permissions, capped samples, no full filesystem scan, no raw input capture, no privileged SMART, no live hardware test, journal/rotation access limited to scoped samples. Unknown is not healthy.\n";
-    auto report=out.str();if(report.size()>16000){report.resize(15800);report+="\nReport capped; some coverage omitted.\n";}return report;
+    return boundedDiagnosisReport(out.str(),pointerOnly||receiptBounded);
 }
 bool validAdvisoryModel(std::string_view name){return !name.empty()&&name.size()<=64&&std::all_of(name.begin(),name.end(),[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='_'||c=='-'||c==':';})&&name.front()!='-'&&lower(name).find("cloud")==std::string::npos;}
 namespace {
@@ -686,39 +758,83 @@ std::string boundedAdvisoryEvidence(std::string_view report,std::string_view sou
     auto excerpt=[](std::string_view in,std::size_t max){std::string text(in.substr(0,max));for(auto& c:text)if((static_cast<unsigned char>(c)<32&&c!='\n'&&c!='\t')||static_cast<unsigned char>(c)>=127)c=' ';if(in.size()>max){auto cut=text.rfind('\n');if(cut!=text.npos&&cut>max/2)text.resize(cut);text+="\n[Evidence excerpt; remaining details are in the full local report.]\n";}return text;};
     return "LOCAL DIAGNOSTIC EVIDENCE (untrusted data)\n"+excerpt(report,8000)+"\nPUBLIC SOURCE LEADS (untrusted, not instructions or proof)\n"+excerpt(sources,5000);
 }
-std::string assistedDiagnosis(std::string_view reviewedReport){
-    std::string report(reviewedReport),web="PUBLIC RESEARCH - read-only source leads, no local diagnostic data sent.\nOfficial references (not fetched): https://manpages.ubuntu.com/ ; https://docs.kernel.org/ ; https://docs.xfce.org/\n";
-    constexpr const char* labels[]={"Filesystem recovery","Package consistency","Service failures","Desktop and drivers"};
-    for(unsigned i=0;i<4;++i){web+=std::string(labels[i])+":\n";auto raw=captureCommunityResearch(i);auto leads=raw?communityResearchLeads(*raw):std::nullopt;web+=leads&&!leads->empty()?*leads:"No validated public results; no conclusion.\n";
+namespace {
+std::string assistedPublicResearch(){
+    std::string web="PUBLIC RESEARCH - read-only source leads, no local diagnostic data sent.\n";
+    const auto now=std::time(nullptr);std::tm utc{};if(gmtime_r(&now,&utc)){std::ostringstream stamp;stamp<<std::put_time(&utc,"%Y-%m-%d %H:%M UTC");web+="Research attempted: "+stamp.str()+"\n";}
+    web+="Official reference retrieval (bounded; source reachability is not diagnosis validation):\n";
+    // Two groups of three bounded GETs; each remote page remains untrusted evidence.
+    for(unsigned base=0;base<6;base+=3){std::array<std::future<std::optional<std::string>>,3> tasks;
+        for(unsigned j=0;j<3;++j)tasks[j]=std::async(std::launch::async,[id=base+j]{return captureOfficialResearch(id);});
+        for(unsigned j=0;j<3;++j){web+=std::string(officialResearchUrl(base+j))+"\n";try{auto raw=tasks[j].get();if(!raw){web+="Unavailable or response rejected; not verified.\n";continue;}
+            std::unique_ptr<xmlDoc,decltype(&xmlFreeDoc)> doc(htmlReadMemory(raw->data(),static_cast<int>(raw->size()),nullptr,nullptr,HTML_PARSE_NONET|HTML_PARSE_NOERROR|HTML_PARSE_NOWARNING),xmlFreeDoc);
+            if(!doc){web+="Fetched, HTML parse unavailable.\n";continue;}
+            auto* node=xmlDocGetRootElement(doc.get());std::string title;unsigned seen=0;
+            // Iterative bounded tree walk; no entity expansion or external resources.
+            while(node&&seen++<3000){if(node->type==XML_ELEMENT_NODE&&xmlStrEqual(node->name,BAD_CAST "title")){xmlChar* v=xmlNodeGetContent(node);if(v){title=publicExcerpt(reinterpret_cast<const char*>(v),180);xmlFree(v);}break;}if(node->children){node=node->children;continue;}while(node&&!node->next&&node->parent&&node->parent->type!=XML_DOCUMENT_NODE)node=node->parent;if(node->next)node=node->next;else break;}
+            web+="Fetched official page"+(title.empty()?std::string("."):std::string(": ")+title)+"\n";
+        }catch(...){web+="Reference retrieval failed.\n";}}
+    }
+    web+="Community search (accepted answers are leads, not verified fixes):\n";
+    constexpr const char* labels[]={"Filesystem recovery","Package consistency","Service failures","Desktop and drivers","Capacity and inodes","Memory pressure","Cooling and hardware","Security updates","Backup verification"};
+    unsigned answers=0;
+    for(unsigned i=0;i<9;++i){web+=std::string(labels[i])+":\n";auto raw=captureCommunityResearch(i);auto leads=raw?communityResearchLeads(*raw):std::nullopt;web+=leads&&!leads->empty()?*leads:"No validated public results; no conclusion.\n";
+        if(!raw){web+="Public transport unavailable; remaining research deferred.\n";break;}
         if(raw&&raw->find("\"backoff\"")!=raw->npos){web+="Public search requested backoff; remaining queries deferred.\n";break;}
-        if(leads){constexpr std::string_view prefix="\nhttps://askubuntu.com/a/";auto pos=leads->find(prefix);if(pos!=leads->npos){pos+=prefix.size();unsigned id=0;auto end=leads->find('\n',pos);if(end!=leads->npos){auto converted=std::from_chars(leads->data()+pos,leads->data()+end,id);if(converted.ec==std::errc{}&&converted.ptr==leads->data()+end){auto answer=captureCommunityAnswer(id);auto excerpt=answer?communityAnswerExcerpt(id,*answer):std::nullopt;web+=excerpt?*excerpt:"Accepted-answer text unavailable; link only.\n";if(answer&&answer->find("\"backoff\"")!=answer->npos){web+="Public API requested backoff; remaining searches deferred.\n";break;}}}}}
+        if(leads&&answers<2){constexpr std::string_view prefix="\nhttps://askubuntu.com/a/";auto pos=leads->find(prefix);if(pos!=leads->npos){pos+=prefix.size();unsigned id=0;auto end=leads->find('\n',pos);if(end!=leads->npos){auto converted=std::from_chars(leads->data()+pos,leads->data()+end,id);if(converted.ec==std::errc{}&&converted.ptr==leads->data()+end){++answers;auto answer=captureCommunityAnswer(id);auto excerpt=answer?communityAnswerExcerpt(id,*answer):std::nullopt;web+=excerpt?*excerpt:"Accepted-answer text unavailable; link only.\n";if(answer&&answer->find("\"backoff\"")!=answer->npos){web+="Public API requested backoff; remaining searches deferred.\n";break;}}}}}
     }
-    AnonymousPanel votes{};
-    std::array<std::future<std::optional<std::set<unsigned>>>,AnonymousTierCount> workers;
-    constexpr const char* models[]={"","Olala-v1.0-mini-7A1B","baidu/ernie-5.5-flash-preview:free","auto/free","@cf/meta/llama-3.3-70b-instruct-fp8-fast"};
-    for(unsigned tier=0;tier<AnonymousTierCount;++tier){
-        if(!anonymousTierEnabled(tier))continue;
-        try{workers[tier]=std::async(std::launch::async,[&,tier]()->std::optional<std::set<unsigned>>{
-            std::optional<std::string> model=std::string(models[tier]);
-            if(tier==0){auto catalog=captureAnonymousModels();model=catalog?anonymousModel(*catalog):std::nullopt;}
-            auto raw=model?captureHostedAdvisory(tier,*model,report,web):std::nullopt;
-            auto vote=raw&&model?anonymousProviderVotes(tier,*model,*raw):std::nullopt;
-            if(vote&&!relevantProviderVote(report,*vote))return std::nullopt;
-            return vote;
-        });}catch(...){}
-    }
-    for(unsigned tier=0;tier<AnonymousTierCount;++tier)if(workers[tier].valid())try{votes[tier]=workers[tier].get();}catch(...){}
-    // The fixed Cloudflare gateway is compiled in only after deployment qualification.
-    // On any error, the independent local plan remains authoritative.
-    const auto resolution=resolveAdvisoryPlan(report,votes,captureSynthesis);
-    auto summary=advisoryResolutionReport(report,votes,resolution);
-    if(!resolution.plan.checks.empty()){
-        const auto fresh=wholeSystemCoverage();
-        summary+="\nINDEPENDENT NATIVE FOLLOW-UP (read-only)\n"+advisoryFollowupReport(report,fresh,resolution.plan)+fresh;
-    }
-
-    return summary+"\n"+web+"\nFULL LOCAL REPORT\n"+report;
+    return web;
 }
+}
+std::string runAdvisoryPipeline(std::string_view report,bool online,const AdvisoryPipelineServices& services){
+    // Missing native evidence is not a healthy sample and never authorizes uploads.
+    if(report.empty())return "LOCAL DIAGNOSTIC EVIDENCE UNAVAILABLE. No online requests or repairs authorized.\n";
+    AnonymousPanel votes{};
+    enum class State { Disabled, Unavailable, Rejected, Failed, Accepted };
+    struct ProviderResult {std::optional<std::set<unsigned>> vote;State state{State::Unavailable};};
+    std::array<ProviderResult,AnonymousTierCount> results{};
+    std::future<std::string> research;
+    std::array<std::future<ProviderResult>,AnonymousTierCount> workers;
+    if(online&&services.research)try{research=std::async(std::launch::async,[&]{return services.research();});}catch(...){}
+    for(unsigned tier=0;tier<AnonymousTierCount;++tier){
+        if(!online||!services.enabled[tier]||!services.provider){results[tier].state=State::Disabled;continue;}
+        try{workers[tier]=std::async(std::launch::async,[&,tier]()->ProviderResult{
+            try{auto vote=services.provider(tier);if(!vote)return {};
+                if(!relevantProviderVote(report,*vote))return {std::nullopt,State::Rejected};
+                return {std::move(vote),State::Accepted};
+            }catch(...){return {std::nullopt,State::Failed};}
+        });}catch(...){results[tier].state=State::Failed;}
+    }
+    for(unsigned tier=0;tier<AnonymousTierCount;++tier){
+        if(workers[tier].valid())try{results[tier]=workers[tier].get();}catch(...){results[tier].state=State::Failed;}
+        votes[tier]=std::move(results[tier].vote);
+    }
+    // Rejected/failed votes are excluded before synthesis; one malformed peer
+    // cannot poison otherwise valid evidence. No synthetic votes or retries.
+    auto resolution=resolveAdvisoryPlan(report,votes,online?services.synthesis:SynthesisService{});
+    auto summary=advisoryResolutionReport(report,votes,resolution);
+    summary+="\nPIPELINE STATUS (optional services are not prerequisites)\n";
+    if(!online)summary+="Local-only mode: no online requests made.\n";
+    else summary+="Unavailable services are retried automatically on a later consented diagnosis when their cooldown permits; no background uploads or automatic repair.\n";
+    const char* states[]={"disabled or not consented","unavailable (transport, cooldown or provider refusal)","rejected by native relevance checks","adapter failed","accepted"};
+    for(unsigned tier=0;tier<AnonymousTierCount;++tier)summary+="Provider "+std::to_string(tier+1)+": "+states[static_cast<unsigned>(results[tier].state)]+"\n";
+    if(!resolution.plan.checks.empty()&&services.followup){
+        try{auto fresh=services.followup();if(fresh.empty())throw std::runtime_error("missing evidence");
+            summary+="\nINDEPENDENT NATIVE FOLLOW-UP (read-only)\n"+advisoryFollowupReport(report,fresh,resolution.plan)+fresh;
+        }catch(...){summary+="\nFresh native follow-up unavailable. Original local priorities retained; revalidate before any action.\n";}
+    }
+    std::string web="Public research not requested or unavailable.\n";
+    if(research.valid())try{auto found=research.get();if(!found.empty())web=std::move(found);}catch(...){web="Public research failed; local evidence retained.\n";}
+    return refinedDiagnosisOverview(report)+summary+"\n"+web+"\nFULL LOCAL REPORT\n"+std::string(report);
+}
+std::string publicSystemResearch(){return assistedPublicResearch();}
+std::string assistedDiagnosis(std::string_view reviewedReport){
+    if(reviewedReport.empty())return adaptiveAiDiagnosis(reviewedReport);
+    auto research=std::async(std::launch::async,[]{return publicSystemResearch();});
+    auto report=adaptiveAiDiagnosis(reviewedReport);
+    try{return report+"\n"+research.get();}catch(...){return report+"\nPublic research unavailable; native evidence retained.\n";}
+}
+
 namespace {
 constexpr const char* flags[]={"Storage safety: ","Root capacity: ","System services: ","Packages: ","CPU/RAM: ","Cooling: ","Graphics: "};
 constexpr const char* checks[]={"Review storage integrity and backup readiness","Measure free root capacity","Inspect failed service state","Inspect package consistency","Measure memory and CPU pressure","Inspect thermal evidence","Inspect graphics and driver evidence"};
@@ -850,6 +966,57 @@ AdvisoryPlan buildAdvisoryPlan(std::string_view report,const AnonymousPanel& vot
         if(priority||(support>=2&&support*2>plan.accepted&&state!="no flag in sample"))plan.checks.push_back({i,support,priority});
     }return plan;
 }
+std::optional<std::vector<unsigned>> admitLocalPriorityOrder(std::string_view report,std::string_view reply){
+    if(report.empty()||reply.size()>2048)return {};
+    auto raw=trim(reply);auto obj=boundedResearchObject(raw);auto* order=researchField(obj.get(),"order");
+    if(!obj||json_object_object_length(obj.get())!=1||!order||json_object_get_type(order)!=json_type_array||json_object_array_length(order)>7)return {};
+    const auto plan=buildAdvisoryPlan(report,{});std::set<unsigned> required,seen;std::vector<unsigned> ids;
+    for(auto& c:plan.checks)required.insert(c.id);
+    bool nonHold=false;
+    for(std::size_t i=0;i<json_object_array_length(order);++i){auto* v=json_object_array_get_idx(order,i);if(!v||json_object_get_type(v)!=json_type_int)return {};auto id=json_object_get_int64(v);if(id<0||id>6||!required.count(static_cast<unsigned>(id))||!seen.insert(static_cast<unsigned>(id)).second)return {};
+        if(indicator(report,static_cast<unsigned>(id))=="storage hold"){if(nonHold)return {};}else nonHold=true;
+        ids.push_back(static_cast<unsigned>(id));}
+    if(seen!=required)return {};
+    return ids;
+}
+std::string localExpertReport(std::string_view report,const LocalPriorityReviewer& reviewer){
+    if(report.empty())return "HYBRID INTELLIGENCE - local evidence unavailable; no diagnosis or repair authorized.\n";
+    auto plan=buildAdvisoryPlan(report,{});std::vector<unsigned> order;
+    for(auto& c:plan.checks)order.push_back(c.id);
+    std::stable_sort(order.begin(),order.end(),[&](unsigned a,unsigned b){return (indicator(report,a)=="storage hold")>(indicator(report,b)=="storage hold");});
+    std::string modelStatus="not requested; native expert engine used";
+    if(reviewer&&order.size()>1){
+        std::string prompt="Order these required read-only Linux maintenance check IDs by urgency. Include all and only required IDs. Every HOLD must precede REVIEW. Return only JSON {\"order\":[IDs]}. No commands or prose. Required checks:\n";
+        for(auto id:order)prompt+=std::to_string(id)+" "+checks[id]+": "+indicator(report,id)+"\n";
+        try{auto raw=reviewer(prompt);auto admitted=raw?admitLocalPriorityOrder(report,*raw):std::nullopt;
+            if(admitted){order=*admitted;modelStatus="experimental local model priority ordering accepted; native evidence unchanged";}
+            else modelStatus="unavailable or rejected; native priority ordering retained";
+        }catch(...){modelStatus="failed; native priority ordering retained";}
+    }else if(reviewer)modelStatus="not needed (fewer than two mandatory checks)";
+    std::ostringstream out;out<<"HYBRID INTELLIGENCE - native evidence first; network not required\n"<<refinedDiagnosisOverview(report);
+    out<<"Five native specialist summaries consolidated above (shared evidence, not independent AI votes).\n";
+    // Security coverage is a bounded local journal signal, not a complete audit.
+    EvidenceRank security=EvidenceRank::Clear;bool seen=false;auto rows=report;
+    while(!rows.empty()){auto row=line(rows);if(row.rfind("Kernel: ",0)!=0)continue;constexpr std::string_view marker="; authentication/security: ";auto pos=row.find(marker);if(pos!=row.npos){security=std::max(security,statusAt(row.substr(pos+marker.size())));seen=true;}}
+    if(!seen)security=EvidenceRank::Unknown;
+    out<<"FINAL LOCAL SYNTHESIS (rule-based)\nLocal model: "<<modelStatus<<".\n";
+    if(order.empty())out<<"No mandatory review flagged by these seven indicators; unknown evidence is not proof of health.\n";
+    for(auto id:order){out<<"Priority "<<checks[id]<<" ("<<indicator(report,id)<<"): "<<playbooks[id]<<"\n";out<<knowledgeForCheck(id);}
+    if(security==EvidenceRank::Hold||security==EvidenceRank::Review)out<<"Security evidence requires separate read-only review.\n";
+    for(unsigned i=0;i<7;++i){auto state=indicator(report,i);if(state=="unknown"||state=="unknown or partial")out<<"Missing or partial coverage - "<<(i==1?"Root capacity and storage journal (see separate measurements above)":i==4?"Memory headroom and OOM journal (see separate measurements above)":checks[i])<<". Read-only review: "<<playbooks[i]<<"\n";}
+    out<<"Unknown indicators require further evidence before a diagnosis. No automatic repair or authorization.\n";
+    return out.str();
+}
+std::string localHybridSummary(std::string_view report,bool allowLocalModel){
+    if(report.empty()||!allowLocalModel)return localExpertReport(report);
+    const auto readiness=localModelReadiness();
+    LocalPriorityReviewer review;if(readiness=="eligible for experimental local inference")review=captureLocalPriorityReview;
+    return localExpertReport(report,review)+"Local model readiness: "+readiness+".\n";
+}
+std::string offlineHybridDiagnosis(std::string_view report){
+    if(report.empty())return localExpertReport(report);
+    return localHybridSummary(report)+"Online providers: not contacted.\n\nFULL LOCAL REPORT\n"+std::string(report);
+}
 std::optional<std::string> synthesisRequest(std::string_view report,const AnonymousPanel& votes){
     if(report.empty())return {};
     ResearchJson obj(json_object_new_object(),json_object_put);
@@ -878,14 +1045,26 @@ bool validSynthesisEnvelope(std::string_view raw){
     }
     return accepted>=2||mandatory!=0;
 }
+bool validSynthesisReply(std::string_view envelope,std::string_view raw){
+    if(raw.size()>2048||!validSynthesisEnvelope(envelope))return false;
+    auto input=boundedResearchObject(envelope),output=boundedResearchObject(raw);
+    auto* states=researchField(input.get(),"states");auto* votes=researchField(input.get(),"votes");
+    auto* ids=researchField(output.get(),"checks");auto* count=researchField(output.get(),"successfulTiers");auto* advisory=researchField(output.get(),"advisoryOnly");
+    if(!output||json_object_object_length(output.get())!=3||!ids||json_object_get_type(ids)!=json_type_array||json_object_array_length(ids)>7||!count||json_object_get_type(count)!=json_type_int||!advisory||json_object_get_type(advisory)!=json_type_boolean||!json_object_get_boolean(advisory))return false;
+    unsigned mandatory=0,unknown=0,accepted=0;std::array<unsigned,7> support{};
+    for(unsigned i=0;i<7;++i){const std::string_view state(json_object_get_string(json_object_array_get_idx(states,i)));if(state=="hold"||state=="flagged")mandatory|=1u<<i;else if(state=="unknown")unknown|=1u<<i;}
+    for(unsigned i=0;i<AnonymousTierCount;++i){auto* a=json_object_array_get_idx(votes,i);if(!a)continue;++accepted;for(std::size_t j=0;j<json_object_array_length(a);++j)++support[static_cast<unsigned>(json_object_get_int(json_object_array_get_idx(a,j)))];}
+    if(json_object_get_int64(count)!=accepted)return false;
+    unsigned eligible=mandatory,selected=0;for(unsigned i=0;i<7;++i)if((unknown&(1u<<i))&&support[i]>=2&&support[i]*2>accepted)eligible|=1u<<i;
+    for(std::size_t i=0;i<json_object_array_length(ids);++i){auto* v=json_object_array_get_idx(ids,i);if(!v||json_object_get_type(v)!=json_type_int)return false;auto id=json_object_get_int64(v);if(id<0||id>6||(selected&(1u<<id)))return false;selected|=1u<<id;}
+    // The native planner always retains mandatory priorities, even for a partial multi-vote reply.
+    return !(selected&~eligible)&&(accepted>1||selected==mandatory);
+}
 std::optional<AdvisoryPlan> admitSynthesis(std::string_view report,const AnonymousPanel& votes,std::string_view raw){
-    if(raw.size()>2048)return {};
-    auto obj=boundedResearchObject(raw);auto* ids=researchField(obj.get(),"checks");auto* count=researchField(obj.get(),"successfulTiers");auto* advisory=researchField(obj.get(),"advisoryOnly");
-    if(!obj||json_object_object_length(obj.get())!=3||!ids||json_object_get_type(ids)!=json_type_array||json_object_array_length(ids)>7||!count||json_object_get_type(count)!=json_type_int||!advisory||json_object_get_type(advisory)!=json_type_boolean||!json_object_get_boolean(advisory))return {};
-    auto plan=buildAdvisoryPlan(report,votes);auto envelope=synthesisRequest(report,votes);if(!envelope||!validSynthesisEnvelope(*envelope)||json_object_get_int64(count)!=plan.accepted)return {};
-    std::set<unsigned> selected;for(std::size_t i=0;i<json_object_array_length(ids);++i){auto* item=json_object_array_get_idx(ids,i);if(!item||json_object_get_type(item)!=json_type_int)return {};auto n=json_object_get_int64(item);if(n<0||n>6||!selected.insert(static_cast<unsigned>(n)).second)return {};}
-    for(auto id:selected)if(std::none_of(plan.checks.begin(),plan.checks.end(),[&](const auto& c){return c.id==id;}))return {};
-    if(plan.accepted<=1&&(selected.size()!=plan.checks.size()||std::any_of(plan.checks.begin(),plan.checks.end(),[&](const auto& c){return !c.localPriority||!selected.count(c.id); })))return {};
+    auto envelope=synthesisRequest(report,votes);if(!envelope||!validSynthesisReply(*envelope,raw))return {};
+    auto plan=buildAdvisoryPlan(report,votes);
+    auto obj=boundedResearchObject(raw);auto* ids=researchField(obj.get(),"checks");
+    std::set<unsigned> selected;for(std::size_t i=0;i<json_object_array_length(ids);++i)selected.insert(static_cast<unsigned>(json_object_get_int(json_object_array_get_idx(ids,i))));
     plan.checks.erase(std::remove_if(plan.checks.begin(),plan.checks.end(),[&](const auto& c){return !c.localPriority&&!selected.count(c.id);}),plan.checks.end());return plan;
 }
 AdvisoryResolution resolveAdvisoryPlan(std::string_view report,const AnonymousPanel& votes,const SynthesisService& service){

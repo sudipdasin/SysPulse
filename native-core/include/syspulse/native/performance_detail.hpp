@@ -44,6 +44,11 @@ struct TaskColumns {
   return {};
  }
 };
+// Anchor the cadence to launch, not completion: completion jitter must not
+// turn a five-second device interval into ten seconds.
+inline bool deviceSampleDue(bool hasBaseline,Sample::Clock::time_point now,Sample::Clock::time_point lastLaunch,int intervalSeconds) noexcept {
+ return !hasBaseline||now-lastLaunch>=std::chrono::seconds(std::max(2,intervalSeconds));
+}
 struct TransferPoint {double read{},write{};};
 class TransferHistory {
  using Key=std::pair<DeviceKind,std::string>;

@@ -218,7 +218,7 @@ bool verifyCriticalRecovery(const CriticalHold& hold,const SnapshotRunner& snaps
  std::istringstream in(hold.snapshotReceipt);std::vector<std::string> lines;std::string line;while(std::getline(in,line))lines.push_back(line);
  if(lines.size()!=8||lines[0]!="SYSPULSE_SNAPSHOT_V1"||lines[1]!="status=prechange-only"||lines[2]!="provider=timeshift-rsync"||lines[3].rfind("uuid=",0)||lines[4].rfind("snapshot=",0)||lines[5].rfind("purpose=",0)||lines[6].rfind("created=",0)||lines[7]!="restore-qualified=no")return false;
  const auto uuid=lines[3].substr(5),id=lines[4].substr(9),purpose=lines[5].substr(8);
- const bool package=purpose=="repair"||purpose=="upgrade"||purpose=="autonomous-repair"||purpose=="configure-packages"||purpose=="native-update"||purpose=="native-rollback";
+ const bool package=purpose=="repair"||purpose=="upgrade"||purpose=="autonomous-repair"||purpose=="configure-packages"||purpose=="native-update"||purpose=="native-rollback"||purpose=="self-uninstall";
  if((!package&&purpose!="trim")||!uuidOk(uuid)||!nameOk(id)||!mediaReady(uuid))return false;
  const auto listing=snapshotRun({"--list","--snapshot-device",uuid});
  if(listing.code||listing.truncated||listedSnapshot(listing.output,"SysPulse-prechange-"+hold.token)!=id||!mediaReady(uuid))return false;

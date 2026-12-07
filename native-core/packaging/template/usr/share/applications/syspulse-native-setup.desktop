@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=SysPulse Setup & Maintenance
+GenericName=Application setup and uninstall
+Comment=Configure dependencies or review removal of SysPulse
+Exec=/usr/bin/syspulse-native-setup --installed
+TryExec=/usr/bin/syspulse-native-setup
+Icon=syspulse-native-preview
+Terminal=false
+Categories=System;Settings;
+StartupNotify=false
+Keywords=setup;install;uninstall;dependencies;maintenance;

@@ -27,5 +27,19 @@ int main(){char dir[]="/tmp/syspulse-copy-test-XXXXXX";if(!mkdtemp(dir))return 1
  fs::remove(cleanup.p/"hard");if(!review.prepare(s,cleanup.p/"new"))return 18;
  fs::rename(s,cleanup.p/"old");std::ofstream(s)<<"abc";if(review.apply().published)return 19;
  std::ofstream(s)<<"abc";if(!review.prepareImage(s,cleanup.p/"cancelled"))return 20;unsigned calls=0;if(review.apply([&]{return ++calls>=3;}).published||fs::exists(cleanup.p/"cancelled"))return 21;
+ // The sixth callback for a three-byte file occurs after the copy readback.
+ auto tampered=cleanup.p/"tampered";if(!review.prepare(s,tampered))return 22;
+ unsigned checks=0;bool changed=false;
+ auto tamper=review.apply([&]{if(++checks==6){for(const auto& e:fs::directory_iterator(cleanup.p)){if(e.path().filename().string().rfind(".syspulse-copy-",0)==0){std::ofstream(e.path(),std::ios::binary|std::ios::trunc)<<"bad";changed=true;}}}return false;});
+ if(!changed||tamper.published||fs::exists(tampered))return 23;
+ // A replaced staging name must never be deleted by cancellation cleanup.
+ auto swapped=cleanup.p/"swapped";if(!review.prepare(s,swapped))return 24;
+ fs::path replacement;checks=0;
+ auto swap=review.apply([&]{if(++checks==2){for(const auto& e:fs::directory_iterator(cleanup.p)){if(e.path().filename().string().rfind(".syspulse-copy-",0)==0){replacement=e.path();fs::rename(replacement,cleanup.p/"detached");std::ofstream(replacement)<<"unrelated";break;}}return true;}return false;});
+ if(swap.published||fs::exists(swapped)||replacement.empty()||!fs::exists(replacement))return 25;
+ std::ifstream preserved(replacement);std::string content;preserved>>content;if(content!="unrelated")return 26;
+ auto fifo=cleanup.p/"fifo";if(mkfifo(fifo.c_str(),0600))return 27;
+ if(review.prepare(fifo,cleanup.p/"fifo-copy")||review.prepareVerified(fifo,cleanup.p/"fifo-verified",out.sha256)||review.prepareImage(fifo,cleanup.p/"fifo-image"))return 28;
+ if(review.prepare("/dev/null",cleanup.p/"device-copy")||review.prepare("/proc/self/status",cleanup.p/"proc-copy"))return 29;
  std::cout<<"Actual verified backup and restore, no overwrite, cancel, replay, symlink, hardlink and changed identity passed.\n";
 }

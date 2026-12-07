@@ -4,32 +4,58 @@
 #include <charconv>
 #include <cerrno>
 #include <cmath>
-#include <fstream>
 #include <string_view>
 #if defined(__linux__)
 #include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <memory>
 #endif
 namespace syspulse::native {
 namespace {
 using Key=std::pair<DeviceKind,std::string_view>;
 constexpr std::size_t cap=256;
-bool validName(const std::string& name){return !name.empty()&&name.size()<=128&&name!="."&&name!=".."&&name.find_first_of("/ \t\r\n")==name.npos&&name.find('\0')==name.npos;}
+bool validName(const std::string& name){return !name.empty()&&name.size()<=128&&name!="."&&name!=".."&&std::none_of(name.begin(),name.end(),[](unsigned char c){return c<=32||c==127||c=='/';});}
 #if defined(__linux__)
-std::optional<std::string> readSmall(const std::string& path){std::ifstream f(path,std::ios::binary);std::array<char,1024> b{};if(!f)return {};f.read(b.data(),b.size());if(f.bad()||!f.eof())return {};return std::string(b.data(),static_cast<std::size_t>(f.gcount()));}
+// Sysfs class directories deliberately use symlinks; the final attribute must
+// be a regular inode. Pin it before opening data, including for test fixtures.
+struct AttributeFd {int n;~AttributeFd(){if(n>=0)close(n);} AttributeFd(const AttributeFd&)=delete;AttributeFd& operator=(const AttributeFd&)=delete;explicit AttributeFd(int value):n(value){}};
+std::optional<std::string> readSmall(const std::string& path){
+    AttributeFd pin(open(path.c_str(),O_PATH|O_NOFOLLOW|O_CLOEXEC));struct stat a{},b{},c{};
+    if(pin.n<0||fstat(pin.n,&a)||!S_ISREG(a.st_mode))return {};
+    AttributeFd fd(open(("/proc/self/fd/"+std::to_string(pin.n)).c_str(),O_RDONLY|O_CLOEXEC|O_NONBLOCK));
+    if(fd.n<0||fstat(fd.n,&b)||!S_ISREG(b.st_mode)||a.st_dev!=b.st_dev||a.st_ino!=b.st_ino)return {};
+    std::array<char,1024> bytes{};std::size_t used=0;
+    while(used<bytes.size()){
+        const auto n=read(fd.n,bytes.data()+used,bytes.size()-used);
+        if(n<0&&errno==EINTR)continue;
+        if(n<0)return {};
+        if(n==0)break;
+        used+=static_cast<std::size_t>(n);
+    }
+    if(used==bytes.size())return {};
+    AttributeFd current(open(path.c_str(),O_PATH|O_NOFOLLOW|O_CLOEXEC));
+    if(current.n<0||fstat(current.n,&c)||!S_ISREG(c.st_mode)||a.st_dev!=c.st_dev||a.st_ino!=c.st_ino)return {};
+    // Attribute bytes are live counters, so metadata/size are not content proofs.
+    return std::string(bytes.data(),used);
+}
 constexpr std::string_view whitespace=" \t\n\r\v\f";
 std::optional<std::uint64_t> nextNumber(std::string_view& value){auto start=value.find_first_not_of(whitespace);if(start==value.npos)return {};value.remove_prefix(start);auto end=value.find_first_of(whitespace);auto token=value.substr(0,end);std::uint64_t n{};auto r=std::from_chars(token.data(),token.data()+token.size(),n);if(r.ec!=std::errc{}||r.ptr!=token.data()+token.size())return {};value.remove_prefix(token.size());return n;}
 std::optional<std::uint64_t> number(std::string_view value){auto n=nextNumber(value);return n&&value.find_first_not_of(whitespace)==value.npos?n:std::nullopt;}
 std::optional<std::uint64_t> readNumber(const std::string& path){auto raw=readSmall(path);return raw?number(*raw):std::nullopt;}
-std::optional<DeviceCounter> disk(const std::string& name,const std::string& root){const auto dir=root+name+"/";auto first=readNumber(dir+"diskseq");if(!first||!*first)return {};auto stats=readSmall(dir+"stat");auto last=readNumber(dir+"diskseq");if(!stats||first!=last)return {};std::string_view stream(*stats);std::array<std::uint64_t,11> fields{};for(auto& f:fields){auto v=nextNumber(stream);if(!v)return {};f=*v;}return DeviceCounter{DeviceKind::Disk,name,std::to_string(*first),fields[2],fields[6]};}
+std::optional<DeviceCounter> disk(const std::string& name,const std::string& root){const auto dir=root+name+"/";auto first=readNumber(dir+"diskseq");if(!first||!*first)return {};auto stats=readSmall(dir+"stat");auto last=readNumber(dir+"diskseq");if(!stats||first!=last)return {};std::string_view stream(*stats);std::array<std::uint64_t,11> fields{};for(auto& f:fields){auto v=nextNumber(stream);if(!v)return {};f=*v;} // Kernel versions may append numeric discard/flush counters.
+    while(stream.find_first_not_of(whitespace)!=stream.npos){if(!nextNumber(stream))return {};}return DeviceCounter{DeviceKind::Disk,name,std::to_string(*first),fields[2],fields[6]};}
 std::optional<std::string> netId(const std::string& dir){auto a=readNumber(dir+"ifindex"),b=readNumber(dir+"iflink");if(!a||!b||!*a||!*b)return {};return std::to_string(*a)+":"+std::to_string(*b);}
 std::optional<DeviceCounter> network(const std::string& name,const std::string& root){const auto dir=root+name+"/";auto first=netId(dir);if(!first)return {};auto rx=readNumber(dir+"statistics/rx_bytes"),tx=readNumber(dir+"statistics/tx_bytes");auto last=netId(dir);if(!rx||!tx||first!=last)return {};return DeviceCounter{DeviceKind::Network,name,*first,*rx,*tx};}
-void collect(DeviceSample& sample,const char* root,std::optional<DeviceCounter>(*reader)(const std::string&,const std::string&)){auto close=[](DIR* d){closedir(d);};std::unique_ptr<DIR,decltype(close)> dir(opendir(root),close);if(!dir){sample.truncated=true;return;}std::size_t examined=0;for(;;){errno=0;auto* e=readdir(dir.get());if(!e){if(errno)sample.truncated=true;break;}std::string name(e->d_name);if(!validName(name))continue;if(++examined>cap||sample.counters.size()>=cap){sample.truncated=true;break;}if(auto row=reader(name,root))sample.counters.push_back(std::move(*row));}}
+void collect(DeviceSample& sample,const char* root,std::optional<DeviceCounter>(*reader)(const std::string&,const std::string&)){auto close=[](DIR* d){closedir(d);};std::unique_ptr<DIR,decltype(close)> dir(opendir(root),close);if(!dir){sample.truncated=true;return;}std::size_t examined=0;for(;;){errno=0;auto* e=readdir(dir.get());if(!e){if(errno)sample.truncated=true;break;}std::string name(e->d_name);if(!validName(name))continue;if(++examined>cap||sample.counters.size()>=cap){sample.truncated=true;break;}if(auto row=reader(name,root))sample.counters.push_back(std::move(*row));else sample.truncated=true;}}
 #endif
 }
 DeviceSample detail::captureDevicesAt(const std::string& blockRoot,const std::string& networkRoot){DeviceSample s;s.time=Sample::Clock::now();
 #if defined(__linux__)
-    DeviceSample disks,net;collect(disks,blockRoot.c_str(),disk);collect(net,networkRoot.c_str(),network);
+    const auto rooted=[](const std::string& path){return !path.empty()&&path.back()!='/'?path+"/":path;};
+    const auto block=rooted(blockRoot),networkPath=rooted(networkRoot);
+    DeviceSample disks,net;collect(disks,block.c_str(),disk);collect(net,networkPath.c_str(),network);
     // Preserve both classes under pressure. Use the other class's unused capacity.
     const auto dn=std::min(disks.counters.size(),cap-std::min(net.counters.size(),cap/2));
     const auto nn=std::min(net.counters.size(),cap-dn);

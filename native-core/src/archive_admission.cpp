@@ -7,7 +7,13 @@
 #include <array>
 #include <chrono>
 #include "syspulse/native/online_cooldown.hpp"
+#include "sealed_request.hpp"
+#include "local_socket_policy.hpp"
+#include "evidence_file.hpp"
 #include <optional>
+#include <fstream>
+#include <charconv>
+#include <sstream>
 #include <set>
 #include <cerrno>
 #include <cstdlib>
@@ -56,12 +62,12 @@ bool validateNativeTar(std::string_view tar,const ArchiveLayout& expected,std::s
     return true;
 }
 namespace {
-struct CaptureLimits {std::size_t bytes; rlim_t memory,cpu; std::chrono::milliseconds wall; rlim_t fileBytes{64u*1024u*1024u};};
+struct CaptureLimits {std::size_t bytes; rlim_t memory,cpu; std::chrono::milliseconds wall; rlim_t fileBytes{64u*1024u*1024u};bool localSocketsOnly{false};bool allowPrivateSocketpair{false};};
 enum class CaptureStatus { Success, Setup, Overflow, Timeout, ChildFailure, IoFailure };
 struct CaptureResult {CaptureStatus status; std::string bytes; int childStatus{};};
 // Internal bounded capture for trusted read-only commands. Never use for package
 // mutations. The fault adapter is compiled only into a separate test executable.
-CaptureResult capture(char* const argv[],const CaptureLimits& limits,bool allowNonzero=false,char* const* sessionEnv=nullptr,int inputFd=-1){
+CaptureResult capture(char* const argv[],const CaptureLimits& limits,bool allowNonzero=false,char* const* sessionEnv=nullptr,int inputFd=-1,int workspaceFd=-1){
     char envPath[]="PATH=/usr/bin:/usr/sbin:/bin:/sbin",lang[]="LC_ALL=C",home[]="HOME=/nonexistent";char* env[]={envPath,lang,home,nullptr};
     int pipefd[2];if(pipe2(pipefd,O_CLOEXEC))return {CaptureStatus::Setup,{}};
     // Normalize pipe descriptors even when a caller has closed stdin/stdout/stderr.
@@ -74,9 +80,11 @@ CaptureResult capture(char* const argv[],const CaptureLimits& limits,bool allowN
     if(child==0){
         const rlimit memory{limits.memory,limits.memory},cpu{limits.cpu,limits.cpu},core{0,0},file{limits.fileBytes,limits.fileBytes};
         if((allowNonzero&&prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0))||setpgid(0,0)||setrlimit(RLIMIT_AS,&memory)||setrlimit(RLIMIT_CPU,&cpu)||setrlimit(RLIMIT_CORE,&core)||setrlimit(RLIMIT_FSIZE,&file))_exit(126);
+        if(workspaceFd>=0){if(fchdir(workspaceFd))_exit(126);umask(0077);}
         const int null=open("/dev/null",O_RDWR|O_CLOEXEC);if(null<0||dup2(null,2)<0||dup2(inputFd>=0?inputFd:null,0)<0||dup2(fds[1],1)<0)_exit(126);
         // dup2 is a no-op when null == 0 or 2; remove inherited CLOEXEC explicitly.
         if(fcntl(0,F_SETFD,0)||fcntl(1,F_SETFD,0)||fcntl(2,F_SETFD,0)||close_range(3,~0u,0))_exit(126);
+        if(limits.localSocketsOnly&&!restrictLocalToolSockets(limits.allowPrivateSocketpair))_exit(126);
         execve(argv[0],argv,sessionEnv?sessionEnv:env);_exit(127);
     }
     close(fds[1]);(void)setpgid(child,child);
@@ -129,7 +137,8 @@ std::optional<std::string> captureUpdateInspection(std::vector<std::string> args
     return std::move(result.bytes);
 }
 // Internal fixed read-only diagnostic routes; ordinary-user session only.
-static std::optional<std::string> captureDiagnosticCommand(std::vector<std::string> args,bool session,unsigned seconds=4,int inputFd=-1){
+static std::optional<std::string> captureDiagnosticCommand(std::vector<std::string> args,bool session,unsigned seconds=4,int inputFd=-1,int* exitCode=nullptr){
+    if(exitCode)*exitCode=-1;
     if(args.empty()||!getuid()||getuid()!=geteuid()||getgid()!=getegid()||!adminTrustedExecutable(args.front()))return {};
     std::vector<char*> argv;for(auto& a:args){if(a.find('\0')!=a.npos)return {};argv.push_back(a.data());}argv.push_back(nullptr);
     std::vector<std::string> environment{"PATH=/usr/bin:/usr/sbin:/bin:/sbin","LC_ALL=C","SYSTEMD_COLORS=0","SYSTEMD_PAGER=cat"};
@@ -137,10 +146,105 @@ static std::optional<std::string> captureDiagnosticCommand(std::vector<std::stri
     else environment.emplace_back("HOME=/nonexistent");
     std::vector<char*> env;for(auto& e:environment)env.push_back(e.data());env.push_back(nullptr);
     auto result=capture(argv.data(),{256u*1024u,384u*1024u*1024u,seconds<=4?3u:10u,std::chrono::seconds(seconds)},true,env.data(),inputFd);
+    if(exitCode){if(result.status==CaptureStatus::Timeout)*exitCode=-2;else if(result.status==CaptureStatus::Overflow)*exitCode=-3;else if(result.status==CaptureStatus::Success&&WIFEXITED(result.childStatus))*exitCode=WEXITSTATUS(result.childStatus);}
     if(result.status!=CaptureStatus::Success||!WIFEXITED(result.childStatus)||WEXITSTATUS(result.childStatus)!=0)return {};
     return std::move(result.bytes);
 }
 std::optional<std::string> captureDiagnosticInspection(std::vector<std::string> args,bool session){return captureDiagnosticCommand(std::move(args),session);}
+namespace {
+constexpr const char* localLlama="/usr/bin/llama-cli";
+constexpr const char* localGguf="/usr/share/syspulse-native-preview/models/qwen3-0.6b-q4.gguf";
+constexpr std::uint64_t localHeadroom=2ull*1024*1024*1024;
+bool localModelFile(){
+    struct stat s{};for(const char* d:{"/","/usr","/usr/share","/usr/share/syspulse-native-preview","/usr/share/syspulse-native-preview/models"})
+        if(lstat(d,&s)||!S_ISDIR(s.st_mode)||s.st_uid!=0||(s.st_mode&0022))return false;
+    const int fd=open(localGguf,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);if(fd<0)return false;
+    char magic[4]{};const bool ok=fstat(fd,&s)==0&&S_ISREG(s.st_mode)&&s.st_uid==0&&s.st_nlink==1&&!(s.st_mode&0022)&&s.st_size>=64*1024*1024&&s.st_size<=768ll*1024*1024&&read(fd,magic,4)==4&&std::string_view(magic,4)=="GGUF";close(fd);return ok;
+}
+std::optional<std::uint64_t> localNumber(std::string_view s){std::uint64_t n{};auto p=std::from_chars(s.data(),s.data()+s.size(),n);if(p.ec!=std::errc{}||p.ptr!=s.data()+s.size())return {};return n;}
+bool localMemoryHeadroom(){
+    std::ifstream m("/proc/meminfo");std::string row;bool enough=false;
+    while(std::getline(m,row)){if(row.rfind("MemAvailable:",0)==0){std::istringstream in(row.substr(13));std::uint64_t kb{};std::string unit;if(in>>kb>>unit)enough=unit=="kB"&&kb>=localHeadroom/1024;break;}}
+    if(!enough)return false;
+    // Respect a cgroup-v2 limit, including every ancestor; unknown finite usage fails closed.
+    std::ifstream cg("/proc/self/cgroup");std::string group;
+    while(std::getline(cg,row))if(row.rfind("0::/",0)==0){group=row.substr(3);break;}
+    if(group.empty())return false;
+    std::filesystem::path rel(group);for(auto& component:rel)if(component==".."||component==".")return false;
+    const std::filesystem::path base("/sys/fs/cgroup");auto path=base/rel.relative_path();
+    for(unsigned depth=0;depth<128;++depth){std::ifstream max(path/"memory.max");std::string limit;
+        if(!(max>>limit))return false;
+        if(limit!="max"){auto cap=localNumber(limit);std::ifstream usedFile(path/"memory.current");std::string used; if(!(usedFile>>used))return false;auto cur=localNumber(used);if(!cap||!cur||*cur>*cap||*cap-*cur<localHeadroom)return false;}
+        if(path==base)return true;
+        auto parent=path.parent_path();if(parent==path)return false;path=parent;
+    }return false;
+}
+}
+std::string localModelReadiness(){
+    if(!getuid()||getuid()!=geteuid()||getgid()!=getegid())return "ordinary desktop account required";
+    if(!adminTrustedExecutable(localLlama))return "trusted llama.cpp executable not installed";
+    if(!localModelFile())return "administrator-provisioned compact GGUF model missing or inadmissible";
+    if(!localMemoryHeadroom())return "insufficient verified memory headroom (2 GiB required)";
+    return "eligible for experimental local inference";
+}
+std::optional<std::string> captureLocalPriorityReview(std::string_view prompt){
+    if(prompt.empty()||prompt.size()>2048||prompt.find('\0')!=prompt.npos||localModelReadiness()!="eligible for experimental local inference")return {};
+    // Fixed trusted local executable, model and options. Socket creation and io_uring blocked;
+    // no network, inherited credentials or raw machine logs. Process group reaped on exit.
+    const std::string grammar=R"(root ::= "{" ws "\"order\"" ws ":" ws "[" ws ([0-6] (ws "," ws [0-6])*)? ws "]" ws "}" ws
+ws ::= [ \t\r\n]*)";
+    std::vector<std::string> args{localLlama,"-m",localGguf,"-p",std::string(prompt),"--no-conversation","--no-display-prompt","--simple-io","--no-warmup","-ngl","0","-t","1","-tb","1","-c","1024","-n","64","--temp","0","--grammar",grammar};
+    std::vector<char*> argv;for(auto& a:args)argv.push_back(a.data());argv.push_back(nullptr);
+    auto r=capture(argv.data(),{4096,static_cast<rlim_t>(1536ull*1024*1024),25,std::chrono::seconds(45),0,true},true);
+    if(r.status!=CaptureStatus::Success||!WIFEXITED(r.childStatus)||WEXITSTATUS(r.childStatus)!=0)return {};
+    return std::move(r.bytes);
+}
+namespace {
+// Pin the working directory before spawning; child-created files remain private.
+// This is not a filesystem sandbox: trusted tools still receive absolute paths.
+struct ToolWorkspace {
+    evidence_file::Fd fd;
+    struct stat initial{};
+    std::optional<std::uint64_t> mount;
+    explicit ToolWorkspace(const std::string& path):fd(evidence_file::openPath(path,true)) {
+        if(fd.n<0||fstat(fd.n,&initial)||!S_ISDIR(initial.st_mode)||initial.st_uid!=getuid()||(initial.st_mode&07077)||!evidence_file::evidenceFilesystem(fd.n))return;
+        mount=evidence_file::mountIdentity(fd.n);
+    }
+    bool current(const std::string& path)const {
+        if(!mount)return false;
+        auto named=evidence_file::openPath(path,true);struct stat st{};
+        return named.n>=0&&!fstat(named.n,&st)&&S_ISDIR(st.st_mode)&&st.st_uid==getuid()&&!(st.st_mode&07077)&&initial.st_dev==st.st_dev&&initial.st_ino==st.st_ino&&evidence_file::mountIdentity(named.n)==mount;
+    }
+};
+bool fixtureTool(std::string_view path){
+    constexpr std::string_view allowed[]={"/usr/bin/restic","/usr/bin/ddrescue","/usr/sbin/mke2fs","/usr/sbin/partclone.ext4","/usr/sbin/partclone.chkimg","/usr/sbin/debugfs","/usr/sbin/e2fsck","/usr/bin/rsync","/usr/bin/rclone"};
+    return std::find(std::begin(allowed),std::end(allowed),path)!=std::end(allowed);
+}
+}
+// Private disposable-data qualification, not an administrator or user-data runner.
+std::optional<std::string> captureTechnologyFixture(std::vector<std::string> args,const std::string& workspace){
+    if(args.empty()||!fixtureTool(args.front())||!getuid()||getuid()!=geteuid()||getgid()!=getegid()||!adminTrustedExecutable(args.front()))return {};
+    if(workspace.rfind("/tmp/syspulse-tool-fixture-",0)!=0||workspace.find('/',5)!=std::string::npos)return {};
+    ToolWorkspace pinned(workspace);if(!pinned.current(workspace))return {};
+    std::vector<char*> argv;for(auto& a:args){if(a.find('\0')!=a.npos)return {};argv.push_back(a.data());}argv.push_back(nullptr);
+    std::vector<std::string> environment{"PATH=/usr/bin:/usr/sbin:/bin:/sbin","LC_ALL=C","HOME="+workspace,"TMPDIR="+workspace,"XDG_CACHE_HOME="+workspace+"/cache","GOMAXPROCS=2","GOMEMLIMIT=128MiB"};
+    std::vector<char*> env;for(auto& e:environment)env.push_back(e.data());env.push_back(nullptr);
+    auto result=capture(argv.data(),{256u*1024u,static_cast<rlim_t>(3ull*1024*1024*1024),15,std::chrono::seconds(25),64u*1024u*1024u,true,true},true,env.data(),-1,pinned.fd.n);
+    if(!pinned.current(workspace)||result.status!=CaptureStatus::Success||!WIFEXITED(result.childStatus)||WEXITSTATUS(result.childStatus)!=0)return {};
+    return std::move(result.bytes);
+}
+// Bounded local Restic and regular-file recovery pilot; no general command or environment input.
+std::optional<std::string> captureTechnologyLocal(std::vector<std::string> args,const std::string& workspace){
+    if(args.empty()||(args.front()!="/usr/bin/restic"&&args.front()!="/usr/bin/ddrescue"&&args.front()!="/usr/sbin/partclone.ext4"&&args.front()!="/usr/sbin/partclone.chkimg"&&args.front()!="/usr/sbin/e2fsck"&&args.front()!="/usr/sbin/lynis")||!getuid()||getuid()!=geteuid()||getgid()!=getegid()||!adminTrustedExecutable(args.front()))return {};
+    ToolWorkspace pinned(workspace);if(!pinned.current(workspace))return {};
+    std::vector<char*> argv;for(auto& a:args){if(a.find('\0')!=a.npos)return {};argv.push_back(a.data());}argv.push_back(nullptr);
+    std::vector<std::string> environment{"PATH=/usr/bin:/usr/sbin:/bin:/sbin","LC_ALL=C",args.front()=="/usr/sbin/lynis"?"HOME="+workspace:"HOME=/nonexistent","TMPDIR="+workspace,"GOMAXPROCS=2","GOMEMLIMIT=128MiB"};
+    std::vector<char*> env;for(auto& e:environment)env.push_back(e.data());env.push_back(nullptr);
+    const bool lynis=args.front()=="/usr/sbin/lynis";
+    auto result=capture(argv.data(),{256u*1024u,static_cast<rlim_t>(3ull*1024*1024*1024),45,std::chrono::seconds(90),64u*1024u*1024u,true},true,env.data(),-1,pinned.fd.n);
+    if(!pinned.current(workspace)||result.status!=CaptureStatus::Success||!WIFEXITED(result.childStatus)||(WEXITSTATUS(result.childStatus)!=0&&!(lynis&&WEXITSTATUS(result.childStatus)==78)))return {};
+    return std::move(result.bytes);
+}
 // Fixed, bounded NSS lookup. Failure is not proof of a DNS root cause.
 DnsProbe probeDnsHost(std::string_view host){
  if(!validDnsHost(host)||getuid()!=geteuid()||getgid()!=getegid()||!adminTrustedExecutable("/usr/bin/getent"))return DnsProbe::Unknown;
@@ -184,14 +288,36 @@ std::optional<std::string> admitOnlineHttp200(std::string_view output,std::size_
     if(output.size()>bodyLimit||output.find('\0')!=output.npos)return {};
     return std::string(output);
 }
+bool isGatewayQuotaFrame(std::string_view output){return output=="{\"error\":\"quota-limit\"}\n429";}
+bool isProviderQuotaFrame(std::string_view output){return output=="{\"error\":\"provider-quota\"}\n429";}
+bool cloudGatewayConfigured() noexcept {
+#ifdef SYSPULSE_SYNTHESIS_URL
+ return true;
+#else
+ return false;
+#endif
+}
 namespace {
-std::optional<std::string> captureOnlineResponse(std::vector<std::string> args,unsigned seconds,std::size_t bodyLimit,int inputFd=-1){
+thread_local std::string onlineDiagnostic="not attempted";
+std::optional<std::string> captureOnlineResponse(std::vector<std::string> args,unsigned seconds,std::size_t bodyLimit,int inputFd=-1,const OnlineAttempt* gatewayAttempt=nullptr){
     if(args.empty()||args.front()!="/usr/bin/curl")return {};
+    // Only fixed gateway calls need the exact 429 body. Curl still rejects
+    // redirects at the admission layer; no error body is returned as evidence.
+    args.erase(std::remove(args.begin(),args.end(),"--fail"),args.end());
     args.insert(args.end()-1,{"--write-out","\n%{http_code}"});
-    auto result=captureDiagnosticCommand(std::move(args),false,seconds,inputFd);
+    int code=-1;auto result=captureDiagnosticCommand(std::move(args),false,seconds,inputFd,&code);
+    if(!result){onlineDiagnostic=code==6?"DNS resolution failed":code==7?"connection failed":code==28||code==-2?"request timed out":code==35||code==60?"TLS verification/connection failed":code==-3||code==63?"response exceeds limit":code<0?"local capture unavailable":"curl exit "+std::to_string(code);return {};}
+    onlineDiagnostic="invalid HTTP frame";if(result->size()>=4&&(*result)[result->size()-4]=='\n'){const auto status=result->substr(result->size()-3);if(std::all_of(status.begin(),status.end(),[](char c){return c>='0'&&c<='9';}))onlineDiagnostic="HTTP "+status;} 
+    if(gatewayAttempt&&result&&isGatewayQuotaFrame(*result)){
+        onlineDiagnostic="HTTP 429 gateway quota";(void)finishGatewayQuota(*gatewayAttempt);return {};
+    }
+    if(gatewayAttempt&&result&&isProviderQuotaFrame(*result)){
+        onlineDiagnostic="HTTP 429 upstream quota";(void)finishProviderQuota(*gatewayAttempt);return {};
+    }
     return result?admitOnlineHttp200(*result,bodyLimit):std::nullopt;
 }
 }
+std::string onlineAttemptDiagnostic(){return onlineDiagnostic;}
 // Explicitly consented public GET; fixed origins/projects, no credentials, local
 // report, proxy, curl config, redirects or arbitrary URLs. iid=0 searches issues.
 std::optional<std::string> capturePublicIssueResearch(unsigned source,unsigned iid){
@@ -200,10 +326,19 @@ std::optional<std::string> capturePublicIssueResearch(unsigned source,unsigned i
     std::string url=bases[source];if(iid)url+="/"+std::to_string(iid)+"/notes?per_page=5&order_by=created_at&sort=desc";else url+=source==0?"?scope=all&search=drag&per_page=5&order_by=updated_at&sort=desc":"?scope=all&search=button&per_page=5&order_by=updated_at&sort=desc";
     return captureOnlineResponse({"/usr/bin/curl","--disable","--noproxy","*","--proto","=https","--max-redirs","0","--connect-timeout","3","--max-time","10","--max-filesize","262144","--fail","--silent","--show-error","--header","Accept: application/json",url},12,262144);
 }
+// Read-only canonical documentation URLs. No redirect or arbitrary URL admission.
+std::string_view officialResearchUrl(unsigned category){
+    constexpr std::string_view sources[]={"https://docs.kernel.org/accounting/psi.html","https://docs.kernel.org/hwmon/sysfs-interface.html","https://wayland.freedesktop.org/libinput/doc/latest/reporting-bugs.html","https://wiki.debian.org/SecureApt","https://ubuntu.com/security/notices?release=noble","https://docs.kernel.org/admin-guide/RAS/main.html"};
+    return category<6?sources[category]:std::string_view{};
+}
+std::optional<std::string> captureOfficialResearch(unsigned category){
+    const auto url=officialResearchUrl(category);if(url.empty())return {};
+    return captureOnlineResponse({"/usr/bin/curl","--disable","--noproxy","*","--proto","=https","--max-redirs","0","--connect-timeout","3","--max-time","10","--max-filesize","240000","--fail","--silent","--show-error","--compressed",std::string(url)},12,240000);
+}
 // Fixed public queries; no machine evidence in URLs, no account or key.
 std::optional<std::string> captureCommunityResearch(unsigned category){
-    constexpr const char* queries[]={"ext4%20filesystem%20error%20recovery","dpkg%20broken%20packages","systemd%20failed%20service","XFCE%20driver%20input%20problem"};
-    if(category>=4)return {};
+    constexpr const char* queries[]={"ext4%20filesystem%20error%20recovery","dpkg%20broken%20packages","systemd%20failed%20service","XFCE%20driver%20input%20problem","linux%20filesystem%20inode%20space","linux%20memory%20pressure%20OOM","linux%20temperature%20sensor%20thermal","Ubuntu%20security%20package%20update","linux%20backup%20restore%20verify"};
+    if(category>=9)return {};
     return captureOnlineResponse({"/usr/bin/curl","--disable","--noproxy","*","--proto","=https","--max-redirs","0","--connect-timeout","3","--max-time","10","--max-filesize","262144","--fail","--silent","--show-error","--compressed",std::string("https://api.stackexchange.com/2.3/search/advanced?site=askubuntu&pagesize=3&sort=relevance&accepted=true&q=")+queries[category]},12,262144);
 }
 std::optional<std::string> captureCommunityAnswer(unsigned id){
@@ -212,30 +347,22 @@ std::optional<std::string> captureCommunityAnswer(unsigned id){
 }
 // Fixed documented anonymous routes; no credentials, proxies, redirects or paid fallback.
 std::optional<std::string> captureAnonymousModels(){
+    onlineDiagnostic="catalog: local prerequisites or cooldown";
     if(!getuid()||getuid()!=geteuid()||getgid()!=getegid() )return {};
-    auto attempt=beginOnlineAttempt(6);if(!attempt)return {};
+    auto attempt=beginOnlineAttempt(6,&onlineDiagnostic);if(!attempt)return {};
     auto raw=captureOnlineResponse({"/usr/bin/curl","--disable","--noproxy","*","--proto","=https","--connect-timeout","5","--max-time","10","--max-filesize","262144","--fail","--silent","https://oai.aihorde.net/v1/models"},12,262144);
     finishOnlineAttempt(*attempt,raw&&anonymousModel(*raw).has_value());return raw;
 }
-namespace {
-int requestMemfd(const char* name){
-    const int raw=memfd_create(name,MFD_CLOEXEC);if(raw<0)return -1;
-    // Never allow a request descriptor to overlap stdin/stdout/stderr.
-    const int fd=fcntl(raw,F_DUPFD_CLOEXEC,3);close(raw);return fd;
-}
-}
 std::optional<std::string> captureHostedAdvisory(unsigned tier,std::string_view model,std::string_view report,std::string_view sources){
+    onlineDiagnostic="local prerequisites, request admission or cooldown";
     if(!anonymousTierEnabled(tier)||!getuid()||getuid()!=geteuid()||getgid()!=getegid())return {};
 #ifndef SYSPULSE_SYNTHESIS_URL
     if(tier==4)return {};
 #endif
     auto body=anonymousRequest(tier,model,report,sources);if(!body||body->size()>32768)return {};
-    auto attempt=beginOnlineAttempt(tier);if(!attempt)return {};
-    std::string_view request(*body);
-    int fd=requestMemfd("syspulse-anonymous-request");if(fd<0)return {};
+    int fd=detail::sealedRequest(*body);if(fd<0)return {};
     struct Fd{int n;~Fd(){close(n);}} cleanup{fd};
-    while(!request.empty()){auto n=write(fd,request.data(),request.size());if(n<0&&errno==EINTR)continue;if(n<=0)return {};request.remove_prefix(static_cast<std::size_t>(n));}
-    if(lseek(fd,0,SEEK_SET)<0)return {};
+    auto attempt=beginOnlineAttempt(tier,&onlineDiagnostic);if(!attempt)return {};
     std::vector<std::string> args={"/usr/bin/curl","--disable","--noproxy","*","--proto","=https","--max-redirs","0","--connect-timeout","5","--max-time","75","--max-filesize","65536","--fail","--silent","--header","Content-Type: application/json","--data-binary","@-"};
     if(tier==0){args.emplace_back("--header");args.emplace_back("Authorization: Bearer 0000000000");args.emplace_back("--header");args.emplace_back("X-Title: SysPulse");args.emplace_back("https://oai.aihorde.net/v1/chat/completions");}
     else if(tier==1) args.emplace_back("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions");
@@ -245,24 +372,24 @@ std::optional<std::string> captureHostedAdvisory(unsigned tier,std::string_view 
     else if(tier==4) args.emplace_back("https://syspulse-ai-intelligence-r88.sudipdasin.workers.dev/api/advisory");
 #endif
     else return {};
-    auto raw=captureOnlineResponse(std::move(args),80,65536,fd);
+    auto raw=captureOnlineResponse(std::move(args),80,65536,fd,tier==4?&*attempt:nullptr);
     auto vote=raw?anonymousProviderVotes(tier,model,*raw):std::nullopt;
     finishOnlineAttempt(*attempt,vote&&relevantProviderVote(report,*vote));return raw;
 }
 // No URL or credentials from the user, environment, model or diagnostic report.
 std::optional<std::string> captureSynthesis(std::string_view request){
+    onlineDiagnostic="local prerequisites, request admission or cooldown";
 #ifndef SYSPULSE_SYNTHESIS_URL
     (void)request;return {};
 #else
     if(!getuid()||getuid()!=geteuid()||getgid()!=getegid()||!validSynthesisEnvelope(request))return {};
-    auto attempt=beginOnlineAttempt(5);if(!attempt)return {};
-    int fd=requestMemfd("syspulse-synthesis-request");if(fd<0)return {};
+    const auto envelope=request;
+    int fd=detail::sealedRequest(request);if(fd<0)return {};
     struct Fd{int n;~Fd(){close(n);}} cleanup{fd};
-    while(!request.empty()){auto n=write(fd,request.data(),request.size());if(n<0&&errno==EINTR)continue;if(n<=0)return {};request.remove_prefix(static_cast<std::size_t>(n));}
-    if(lseek(fd,0,SEEK_SET)<0)return {};
-    auto raw=captureOnlineResponse({"/usr/bin/curl","--disable","--noproxy","*","--proto","=https","--max-redirs","0","--connect-timeout","5","--max-time","28","--max-filesize","2048","--fail","--silent","--header","Content-Type: application/json","--data-binary","@-",SYSPULSE_SYNTHESIS_URL},30,2048,fd);
-    // Transport health only: independent native synthesis admission remains mandatory.
-    finishOnlineAttempt(*attempt,raw.has_value());return raw;
+    auto attempt=beginOnlineAttempt(5,&onlineDiagnostic);if(!attempt)return {};
+    auto raw=captureOnlineResponse({"/usr/bin/curl","--disable","--noproxy","*","--proto","=https","--max-redirs","0","--connect-timeout","5","--max-time","28","--max-filesize","2048","--fail","--silent","--header","Content-Type: application/json","--data-binary","@-",SYSPULSE_SYNTHESIS_URL},30,2048,fd,&*attempt);
+    // A 200 alone is not provider recovery. Independently validate the typed reply.
+    finishOnlineAttempt(*attempt,raw&&validSynthesisReply(envelope,*raw));return raw;
 #endif
 }
 // Fixed, ordinary-user SMART route; no arbitrary executable or extra arguments.

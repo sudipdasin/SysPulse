@@ -11,3 +11,9 @@ Terminal=false
 Categories=System;Monitor;Settings;
 Keywords=system;performance;CPU;memory;disk;network;startup;services;XFCE;
 StartupNotify=false
+Actions=Setup;
+
+[Desktop Action Setup]
+Name=Setup & Maintenance
+Exec=/usr/bin/syspulse-native-setup --installed
+Icon=syspulse-native-preview

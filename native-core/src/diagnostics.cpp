@@ -60,7 +60,7 @@ const std::array<DiagnosticCategory,14>& diagnosticCategories(){static const std
  {"application_crash","Review application and crash evidence; preserve user data.",false},
  {"other_error","Inspect the local evidence; no automatic repair inferred.",false}
  }};return c;}
-DiagnosticSummary diagnoseJournal(std::string_view input,bool commandSucceeded,bool outputCapped){DiagnosticSummary out;out.partial=outputCapped;if(!commandSucceeded)return out;if(input.size()>65536){out.partial=true;return out;}std::set<std::string> cursors;std::map<std::pair<unsigned,std::string>,unsigned> mined;unsigned lines=0;const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(1);while(!input.empty()){
+DiagnosticSummary diagnoseJournal(std::string_view input,bool commandSucceeded,bool outputCapped){DiagnosticSummary out;out.partial=outputCapped;if(!commandSucceeded)return out;if(input.size()>256u*1024u){out.partial=true;return out;}std::set<std::string> cursors;std::map<std::pair<unsigned,std::string>,unsigned> mined;unsigned lines=0;const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(1);while(!input.empty()){
     if(std::chrono::steady_clock::now()>=deadline){out.partial=true;break;}
     auto end=input.find('\n');auto line=trim(input.substr(0,end));input=end==input.npos?std::string_view{}:input.substr(end+1);if(line.empty())continue;if(++lines>256){out.partial=true;break;}if(line.size()>16384||line.find('\0')!=line.npos){++out.oversized;out.partial=true;continue;}
     std::unique_ptr<json_tokener,decltype(&json_tokener_free)> tok(json_tokener_new_ex(16),json_tokener_free);if(!tok){out.partial=true;break;}json_tokener_set_flags(tok.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);

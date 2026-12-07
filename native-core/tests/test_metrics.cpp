@@ -9,7 +9,11 @@ int main(){
     auto cpu=parseLinuxCpu("cpu 100 5 20 200 10 3 2 1 99 88\ncpu0 0 0 0 0\n");
     check(cpu&&cpu->total==341&&cpu->idle==210,"guest excluded; iowait idle");
     check(parseLinuxCpu("cpu 1 2 3 4").has_value(),"four fields");
+    check(!parseLinuxCpu("cpu 1 2 3 4 5 6 7 8 garbage 10"),"malformed guest field");
+    check(!parseLinuxCpu("cpu 1 2 3 4 5 6 7 8 9 18446744073709551616"),"overflow guest field");
+    check(parseLinuxCpu("cpu 1 2 3 4 5 6 7 8 9 10 11")->total==36,"future numeric fields excluded");
     check(!parseLinuxCpu("cpu0 1 2 3 4"),"aggregate only");
+    check(!parseLinuxCpu("cpu 1 2 3 4 "+std::string(4096,' ')),"oversized aggregate line refused");
     check(!parseLinuxCpu("cpu 1 2 3"),"short");
     check(!parseLinuxCpu("cpu 1 x 3 4"),"malformed");
     check(!parseLinuxCpu("cpu -1 2 3 4"),"negative");

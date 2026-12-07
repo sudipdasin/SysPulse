@@ -13,6 +13,8 @@ namespace syspulse::native {
 namespace {
 constexpr char name[]=".syspulse-native-auto-update";
 constexpr char value[]="SPAUTO1\n";
+constexpr char researchName[]=".syspulse-native-public-research";
+constexpr char researchValue[]="SPWEB1\n";
 struct Fd{int n;explicit Fd(int fd):n(fd){}~Fd(){if(n>=0)close(n);}Fd(const Fd&)=delete;Fd& operator=(const Fd&)=delete;};
 int accountHome(){
     if(!getuid()||getuid()!=geteuid()||getgid()!=getegid())return -1;
@@ -28,16 +30,23 @@ int accountHome(){
     struct stat st{};if(fstat(dir.n,&st)||st.st_uid!=getuid()||(st.st_mode&0022))return -1;
     const int result=dir.n;dir.n=-1;return result;
 }
-std::optional<private_preferences::Record> marker(int dir){auto r=private_preferences::readRecord(dir,name,sizeof(value)-1,sizeof(value)-1);if(!r||r->bytes!=value)return {};return r;}
+std::optional<private_preferences::Record> marker(int dir,const char* file,const char* contents){const auto len=std::strlen(contents);auto r=private_preferences::readRecord(dir,file,len,len);if(!r||r->bytes!=contents)return {};return r;}
 }
-bool automaticUpdateEnabled(){Fd home(accountHome());return home.n>=0&&marker(home.n).has_value();}
-bool setAutomaticUpdateEnabled(bool enabled){
+namespace {
+bool enabledMarker(const char* file,const char* contents){Fd home(accountHome());return home.n>=0&&marker(home.n,file,contents).has_value();}
+bool setMarker(bool enabled,const char* file,const char* contents){
     Fd home(accountHome());if(home.n<0)return false;
     Fd lock(lockPreferenceWrites(home.n));if(lock.n<0)return false;
-    auto old=marker(home.n);
-    if(enabled){if(old)return true;return private_preferences::publish(home.n,name,value,nullptr)&&marker(home.n).has_value();}
-    if(!old){struct stat st{};return fstatat(home.n,name,&st,AT_SYMLINK_NOFOLLOW)<0&&errno==ENOENT;}
-    if(!private_preferences::named(home.n,name,old->info)||unlinkat(home.n,name,0))return false;
+    auto old=marker(home.n,file,contents);
+    if(enabled){if(old)return true;return private_preferences::publish(home.n,file,contents,nullptr)&&marker(home.n,file,contents).has_value();}
+    if(!old){struct stat st{};return fstatat(home.n,file,&st,AT_SYMLINK_NOFOLLOW)<0&&errno==ENOENT;}
+    if(!private_preferences::named(home.n,file,old->info)||unlinkat(home.n,file,0))return false;
     return fsync(home.n)==0;
 }
+
+}
+bool automaticUpdateEnabled(){return enabledMarker(name,value);}
+bool setAutomaticUpdateEnabled(bool enabled){return setMarker(enabled,name,value);}
+bool automaticPublicResearchEnabled(){return enabledMarker(researchName,researchValue);}
+bool setAutomaticPublicResearchEnabled(bool enabled){return setMarker(enabled,researchName,researchValue);}
 }

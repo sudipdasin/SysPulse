@@ -18,11 +18,11 @@ std::optional<std::uint64_t> number(const std::string& s){std::uint64_t n{};auto
 }
 std::optional<std::string> aptPlanToken(std::string_view operation,std::string_view output){
 #if defined(__linux__)
-    if((operation!="upgrade"&&operation!="repair")||output.empty()||output.size()>65536)return {};
+    if((operation!="upgrade"&&operation!="repair"&&operation!="install")||output.empty()||output.size()>65536)return {};
     std::istringstream in{std::string(output)};std::string line,canonical(operation);canonical+='\n';std::optional<std::uint64_t> expected;std::uint64_t installs=0;unsigned lines=0;
     while(std::getline(in,line)){
         if(++lines>512||line.size()>1024||line.find('\0')!=line.npos)return {};
-        if(line.rfind("Remv ",0)==0||line.rfind("Purg ",0)==0)return {};
+        if(line.rfind("Remv ",0)==0||line.rfind("Purg ",0)==0||line.rfind("E:",0)==0)return {};
         if(line.rfind("Inst ",0)==0||line.rfind("Conf ",0)==0){if(line.size()>512||!std::all_of(line.begin(),line.end(),[](unsigned char c){return c>=32&&c<127;}))return {};if(line.rfind("Inst ",0)==0)++installs;canonical+=line+'\n';}
         if(line.find(" upgraded, ")!=line.npos){
             if(expected)return {};

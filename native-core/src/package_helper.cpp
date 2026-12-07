@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "syspulse/native/apt_plan.hpp"
+#include "syspulse/native/application_manager.hpp"
 #include "syspulse/native/backup_policy.hpp"
 #include "syspulse/native/autonomous_repair.hpp"
 #include <array>
@@ -34,7 +35,7 @@ std::optional<std::string> simulate(bool repair){
 }
 int main(int argc,char** argv){
     if(argc!=3||getuid()!=0||geteuid()!=0)return 2;
-    const std::string operation=argv[1],token=argv[2];const bool automatic=operation=="autonomous-repair";if((operation!="upgrade"&&operation!="repair"&&!automatic)||!syspulse::native::validPlanToken(token))return 2;
+    const std::string operation=argv[1],token=argv[2];if(operation=="self-remove"||operation=="self-purge")return syspulse::native::applySelfRemoval(operation,token);const bool automatic=operation=="autonomous-repair";if((operation!="upgrade"&&operation!="repair"&&!automatic)||!syspulse::native::validPlanToken(token))return 2;
     struct stat st{};if(stat(apt,&st)||!S_ISREG(st.st_mode)||st.st_uid!=0||(st.st_mode&0022)||access(apt,X_OK))return 3;
     const bool repair=operation=="repair"||automatic;
     if(automatic&&!syspulse::native::autonomousStorageSafe())return 4;

@@ -88,3 +88,7 @@ Timeshift is an optional runtime provider but these mutations refuse without
 it. OS snapshots are not personal-data or whole-disk backups. Restore tree
 publishes a new directory and never overwrites the live source. Actual OS
 snapshot/restore and target desktop acceptance remain outstanding.
+
+R163: The package contains the setup and maintenance wizard. Initial installation
+uses the distribution frontend. Open SysPulse Setup & Maintenance from the menu
+after installation. No privileged GUI maintainer scripts or unsigned updates.

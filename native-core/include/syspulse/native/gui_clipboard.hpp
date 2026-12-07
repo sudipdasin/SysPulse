@@ -21,6 +21,15 @@ public:
         if(XGetSelectionOwner(d_,clip_)!=owner_)return false;
         owned_=s;return true;
     }
+    // Reports are distinct from short editable fields. Bound the X11 request and sanitize controls.
+    bool copyReport(std::string_view s,Time t){
+        constexpr std::size_t cap=192*1024;
+        if(s.empty()||s.size()>cap)return false;
+        std::string text;text.reserve(s.size());
+        while(!s.empty()){const auto p=utf8Scalar(s);if(p.bytes&&(visibleScalar(p.value)||p.value==10||p.value==9))text.append(s.substr(0,p.bytes));else text+='?';s.remove_prefix(p.bytes?p.bytes:1);}
+        if(text.size()+128>static_cast<std::size_t>(XMaxRequestSize(d_))*4)return false;
+        XSetSelectionOwner(d_,clip_,owner_,t);if(XGetSelectionOwner(d_,clip_)!=owner_)return false;owned_=std::move(text);return true;
+    }
     void cancel(){if(request_){XDestroyWindow(d_,request_);request_=0;}}
     void expire(){if(request_&&std::chrono::steady_clock::now()>=deadline_)cancel();}
     bool request(std::size_t limit,Time t){

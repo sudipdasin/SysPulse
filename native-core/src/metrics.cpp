@@ -39,7 +39,7 @@ template<std::size_t N> std::optional<S> readBounded(const char* path,std::array
 #endif
 }
 std::optional<CpuTicks> parseLinuxCpu(S input) noexcept {
-    auto line=input.substr(0,input.find('\n'));if(word(line)!="cpu")return {};
+    auto line=input.substr(0,input.find('\n'));if(line.size()>4096||word(line)!="cpu")return {};
     CpuTicks result;unsigned count=0;
     // guest and guest_nice already included in user and nice.
     for(;count<8;++count){const auto token=word(line);if(token.empty())break;
@@ -47,6 +47,8 @@ std::optional<CpuTicks> parseLinuxCpu(S input) noexcept {
         if((count==3||count==4)&&!add(result.idle,*n))return {};
     }
     if(count<4||result.idle>result.total)return {};
+    // Exclude guest counters from the sum, but reject malformed trailing evidence.
+    for(auto trailing=word(line);!trailing.empty();trailing=word(line))if(!number(trailing))return {};
     return result;
 }
 std::optional<Memory> parseLinuxMemory(S input) noexcept {

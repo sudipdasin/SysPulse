@@ -1,3 +1,4 @@
+#include "syspulse/native/application_manager.hpp"
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "syspulse/native/health.hpp"
 #include "syspulse/native/repair_review.hpp"
@@ -8,15 +9,22 @@
 #include "syspulse/native/maintenance_cycle.hpp"
 #include "syspulse/native/smart_live.hpp"
 #include "syspulse/native/intelligent_diagnosis.hpp"
+#include "syspulse/native/adaptive_ai.hpp"
 #include "syspulse/native/storage_recovery.hpp"
+#include "syspulse/native/technology_packages.hpp"
 #include "syspulse/native/diagnostics.hpp"
 #include "syspulse/native/learning.hpp"
 #include "syspulse/native/storage_scan.hpp"
 #include "syspulse/native/task_view.hpp"
 #include "syspulse/native/maintenance_insights.hpp"
 #include "syspulse/native/desktop.hpp"
+#include "syspulse/native/report_pdf.hpp"
 #include "syspulse/native/maintenance.hpp"
 #include "syspulse/native/system_tools.hpp"
+#include "syspulse/native/technology.hpp"
+#include "syspulse/native/technology_qualification.hpp"
+#include "syspulse/native/technology_operations.hpp"
+#include "syspulse/native/admin_session.hpp"
 #include "syspulse/native/apt_plan.hpp"
 #include "syspulse/native/offline_storage.hpp"
 #include <unistd.h>
@@ -32,6 +40,7 @@
 #include "syspulse/native/device_rates.hpp"
 #include <X11/Xlib.h>
 #include "syspulse/native/gui_layout.hpp"
+#include "syspulse/native/gui_report_navigation.hpp"
 #include "syspulse/native/gui_palette.hpp"
 #include "syspulse/native/update_check.hpp"
 #include "syspulse/native/update_schedule.hpp"
@@ -66,12 +75,12 @@ namespace triage=syspulse::triage;
 namespace {
 struct Canvas {
     Display* d; Drawable w; GC gc; int screen; XFontStruct* normal; XFontStruct* heading; XFontStruct* titleFont=nullptr;
-    unsigned long background{},card{},ink{},muted{},accent{},line{},green{},soft{},selected{},blue{},purple{},disabledInk{},white{},shadow{},hover{},backdropEnd{},heroEnd{},sidebarTone{},accentHover{};
+    unsigned long background{},card{},ink{},muted{},accent{},line{},green{},soft{},selected{},blue{},purple{},disabledInk{},white{},shadow{},hover{},backdropEnd{},heroEnd{},sidebarTone{},accentHover{},danger{},warning{},focusFill{};
     std::array<unsigned long,11> iconInk{},iconFill{};
     using Theme=AppearanceTheme; Theme theme=Theme::System; bool dark=false,artwork=true;
     int mouseX=-1,mouseY=-1; std::string hoverLabel;
     bool hot(int x,int y,int width,int height)const{return !blocked&&GuiRect{x+origin,y,width,height}.contains(mouseX,mouseY);}
-    int origin=0,focus=-1,scale=100,scalePreference=0; std::vector<std::string> targetLabels; std::string focusLabel()const{return focus>=0&&static_cast<std::size_t>(focus)<targetLabels.size()?targetLabels[static_cast<std::size_t>(focus)]:std::string{};} bool blocked=false,frameReady=false; std::vector<GuiRect> targets,disabled;
+    int origin=0,focus=-1,scale=100,scalePreference=0,modalScope=0; std::vector<std::string> targetLabels; std::string focusLabel()const{return focus>=0&&static_cast<std::size_t>(focus)<targetLabels.size()?targetLabels[static_cast<std::size_t>(focus)]:std::string{};} bool blocked=false,frameReady=false; std::vector<GuiRect> targets,disabled;
 #if defined(SYSPULSE_GUI_CAIRO)
     cairo_surface_t* surface=nullptr; cairo_t* context=nullptr;
 #if defined(SYSPULSE_GUI_PANGO)
@@ -123,12 +132,13 @@ struct Canvas {
         const char* gtk=std::getenv("GTK_THEME");std::string system=gtk?gtk:"";
         std::transform(system.begin(),system.end(),system.begin(),[](unsigned char ch){return static_cast<char>(std::tolower(ch));});
         dark=theme==Theme::Dark||(theme==Theme::System&&system.find("dark")!=std::string::npos);
-        background=color(dark?"#101b2c":"#f1f5fb");backdropEnd=color(dark?"#21364d":"#dce9f7");
+        background=color(dark?"#101b2c":"#f6f8fb");backdropEnd=color(dark?"#21364d":"#eef2f7");
         card=color(dark?"#1d2a3d":"#ffffff");ink=color(dark?"#edf3fc":"#142336");muted=color(dark?"#aabbd0":"#506079");
-        accent=color("#c8102e");accentHover=color("#a8112f");white=color("#ffffff");line=color(dark?"#3a5069":"#cddaea");
+        accent=color("#c8102e");accentHover=color("#a8112f");white=color("#ffffff");line=color(dark?"#3a5069":"#dce3eb");
         green=color(dark?"#6be1b0":"#147d43");soft=color(dark?"#24364b":"#edf3fa");selected=color(dark?"#492c40":"#fbe9ed");
         blue=color(dark?"#8bbcff":"#2469bf");purple=color(dark?"#c5a3ff":"#8244ba");disabledInk=color(dark?"#a0adc0":"#687789");
-        shadow=color(dark?"#142033":"#cfdeed");hover=color(dark?"#314761":"#e8f1fa");heroEnd=color(dark?"#293d56":"#e6f0fc");sidebarTone=color(dark?"#162437":"#f8fafc");
+        danger=color(dark?"#ff9bae":"#a91030");warning=color(dark?"#f6cc86":"#805315");focusFill=color(dark?"#2a465f":"#e4efff");
+        shadow=color(dark?"#142033":"#cfdeed");hover=color(dark?"#314761":"#e8f1fa");heroEnd=color(dark?"#293d56":"#f5f8fc");sidebarTone=color(dark?"#162437":"#f8fafc");
         // Semantic icon colors, independent of status; preserve crimson selection.
         const char* lightInk[]={"#315fa8","#0e7490","#6d43a4","#98601b","#93601a","#285c9d","#475569","#08796d","#a03b63","#405d85","#6941a5"};
         const char* lightFill[]={"#e5edfc","#ddf4fa","#efe8fc","#fff2dc","#fff3dc","#e4edfa","#e9eef5","#dcf3ed","#fae7ef","#e7eef8","#eee7fa"};
@@ -174,13 +184,13 @@ struct Canvas {
         if(!artwork){rect(0,0,width,height,background);return;}
         gradient(0,0,width,height,background,backdropEnd);
 #if defined(SYSPULSE_GUI_CAIRO)
-        if(context){const double w0=width,h0=height;auto* glow=cairo_pattern_create_radial(.88*w0,.11*h0,0,.88*w0,.11*h0,.72*w0);cairo_pattern_add_color_stop_rgba(glow,0,.59,.74,.92,dark?.13:.40);cairo_pattern_add_color_stop_rgba(glow,1,.59,.74,.92,0);cairo_set_source(context,glow);cairo_rectangle(context,0,0,w0,h0);cairo_fill(context);cairo_pattern_destroy(glow);
+        if(context){const double w0=width,h0=height;auto* glow=cairo_pattern_create_radial(.88*w0,.11*h0,0,.88*w0,.11*h0,.72*w0);cairo_pattern_add_color_stop_rgba(glow,0,.59,.74,.92,dark?.13:.16);cairo_pattern_add_color_stop_rgba(glow,1,.59,.74,.92,0);cairo_set_source(context,glow);cairo_rectangle(context,0,0,w0,h0);cairo_fill(context);cairo_pattern_destroy(glow);
             // Native translation of the preserved Fluent Backdrop ribbon (640x360).
-            cairo_new_path(context);cairo_move_to(context,w0,h0*.011);cairo_curve_to(context,w0*.75,h0*.014,w0*.867,h0*.611,w0*.5,h0*.681);cairo_curve_to(context,w0*.281,h0*.722,w0*.195,h0*.931,0,h0);cairo_line_to(context,w0,h0);cairo_close_path(context);cairo_set_source_rgba(context,.61,.76,.91,dark?.10:.25);cairo_fill(context);
-            cairo_new_path(context);cairo_move_to(context,w0,h0*.417);cairo_curve_to(context,w0*.789,h0*.333,w0*.797,h0*.833,w0*.445,h0*.931);cairo_line_to(context,w0*.289,h0);cairo_line_to(context,w0,h0);cairo_close_path(context);cairo_set_source_rgba(context,1,1,1,dark?.035:.42);cairo_fill(context);}
+            cairo_new_path(context);cairo_move_to(context,w0,h0*.011);cairo_curve_to(context,w0*.75,h0*.014,w0*.867,h0*.611,w0*.5,h0*.681);cairo_curve_to(context,w0*.281,h0*.722,w0*.195,h0*.931,0,h0);cairo_line_to(context,w0,h0);cairo_close_path(context);cairo_set_source_rgba(context,.61,.76,.91,dark?.10:.10);cairo_fill(context);
+            cairo_new_path(context);cairo_move_to(context,w0,h0*.417);cairo_curve_to(context,w0*.789,h0*.333,w0*.797,h0*.833,w0*.445,h0*.931);cairo_line_to(context,w0*.289,h0);cairo_line_to(context,w0,h0);cairo_close_path(context);cairo_set_source_rgba(context,1,1,1,dark?.035:.15);cairo_fill(context);}
 #endif
     }
-    void panel(int x,int y,int width,int height){if(width<=0||height<=0)return;rounded(x,y+2,width,height,shadow,12);rounded(x,y,width,height,line,12);rounded(x+1,y+1,width-2,height-2,card,11);}
+    void panel(int x,int y,int width,int height){if(width<=0||height<=0)return;rounded(x,y,width,height,line,9);rounded(x+1,y+1,width-2,height-2,card,8);}
     void hero(int x,int y,int width,int height){panel(x,y,width,height);gradient(x+1,y+1,width-2,height-2,card,heroEnd,11);}
     void badge(int x,int y,int width,int height,unsigned long tone){rounded(x,y,width,height,soft,7);rounded(x+4,y+4,3,height-8,tone,2);}
     void graphArea(int x0,int y0,int x1,int y1,int bottom,unsigned long tone){
@@ -240,6 +250,9 @@ struct Canvas {
     void registerButton(int x,int y,int width,int height,bool enabled,const std::string& label){GuiRect r{x+origin,y,width,height};if(enabled){targets.push_back(r);targetLabels.push_back(label);}else disabled.push_back(r);}
     void clearTargets(){targets.clear();targetLabels.clear();disabled.clear();}
     void restoreFocus(const std::string& previous,bool review){focus=-1;const auto it=std::find(targetLabels.begin(),targetLabels.end(),previous);if(!previous.empty()&&it!=targetLabels.end()&&std::count(targetLabels.begin(),targetLabels.end(),previous)==1)focus=static_cast<int>(it-targetLabels.begin());else if(review&&!targets.empty())focus=static_cast<int>(targets.size()-1);}
+    std::string beginModal(int scope){const auto previous=modalScope==scope?focusLabel():std::string{};modalScope=scope;origin=0;clearTargets();focus=-1;blocked=false;return previous;}
+    void endModal(const std::string& previous,const std::string& fallback){restoreFocus(previous,false);if(focus<0)restoreFocus(fallback,false);focusRing();frameReady=true;XFlush(d);}
+    bool modalField()const{return focusLabel().rfind("Input: ",0)==0;}
     void focusRing(){if(focus>=0&&static_cast<std::size_t>(focus)<targets.size()){const auto& r=targets[static_cast<std::size_t>(focus)];stroke(r.x-3,r.y-3,r.w+6,r.h+6,blue);stroke(r.x-1,r.y-1,r.w+2,r.h+2,blue);}}
 };
 std::string percent(const std::optional<double>& v){if(!v)return "Unavailable";char b[32];std::snprintf(b,sizeof b,"%.1f%%",*v);return b;}
@@ -247,7 +260,7 @@ std::string capacity(const std::optional<triage::Counters>& v){if(!v||!triage::v
 const char* severity(triage::Severity s){switch(s){case triage::Severity::Unknown:return "UNKNOWN";case triage::Severity::Ok:return "OK";case triage::Severity::Info:return "INFO";case triage::Severity::Warning:return "REVIEW";case triage::Severity::Critical:return "CRITICAL";}return "UNKNOWN";}
 struct UI {
     bool settingsPage=false; std::optional<LegacyPreferences> legacy;
-    bool revokeAdminAfterJob=false,samplingPaused=false; int sampleSeconds=1,toolGroup=0,desktopGroup=0;
+    bool revokeAdminAfterJob=false,samplingPaused=false; int sampleSeconds=2,toolGroup=0,desktopGroup=0;
     std::optional<Operation> routineVerification;
     std::future<std::string> maintenanceChecking, serviceReading; std::string mutationUnit;
     std::future<bool> desktopKeeping;bool keepingTheme=false;
@@ -259,23 +272,26 @@ struct UI {
     PerformanceView performanceView=PerformanceView::Summary; TransferHistory transferHistory;
     std::future<UpdateCheck> updateChecking; UpdateCheck updateCandidate;
     UpdateSchedule updateSchedule{UpdateSchedule::Clock::now()};
+    bool autoWebResearch=automaticPublicResearchEnabled();
     bool autoUpdates=automaticUpdateEnabled(),automaticCheck=false,discardAutomatic=false;
     std::string updateStatus="Automatic checks are opt-in; no automatic installs."; std::string lastAdminStatus="Admin: locked";
     GuiPalette palette; GuiEditor taskEditor; std::array<GuiEditor,2> backupEditors;
     GuiEditor& backupEditor(){return backupEditors[static_cast<std::size_t>(backupField)];}
     LearningAction cacheAction=LearningAction::Thumbnails; LearningContext cacheContext=LearningContext::Unknown;
-    bool hubPage=false,aiPage=false; DesktopLauncher desktop; std::string report,sharedReport,aiRequest,aiEvidence; std::array<bool,12> available{};
+    bool hubPage=false,aiPage=false,reportFocus=false,reportSearchEditing=false; std::string reportSearch; GuiEditor reportEditor; DesktopLauncher desktop; std::string report,sharedReport,aiRequest,aiEvidence; ReportFormat sharedFormat=ReportFormat::Text; std::array<bool,12> available{};
     bool backupPage=false,backupEditing=false; int backupField=0; std::string backupSource,backupDestination,backupDigest; BackupReview backup; std::optional<CopyPlan> backupPlan; std::future<CopyOutcome> copying; History history{120};
     TaskView taskModel; std::vector<TaskRow> taskRows; TaskSort taskSort=TaskSort::Pid; std::string taskQuery; bool taskSearch=false,taskFrozen=false;
     std::future<StorageScan> scanning; bool scanPage=false,performancePage=false; std::optional<DeviceSample> deviceBaseline;std::vector<DeviceRate> deviceRows; std::vector<std::string> scanRows;
     std::future<std::string> smartReading;
-    std::future<std::string> deepReading; std::future<GuidedPointerTrial> pointerApplying; std::future<SymptomAcceptance> pointerRecording; std::optional<GuidedPointerTrial> completedPointerTrial; std::chrono::steady_clock::time_point symptomExpires; bool publicResearchReading=false,storagePreflightReading=false,aiReading=false;
+    std::future<std::string> deepReading; std::future<std::string> aiLabWorker; bool adaptiveAiEnabled=true,aiLabAuto=false; std::chrono::steady_clock::time_point aiLabNext{},aiLabExpires{}; std::future<GuidedPointerTrial> pointerApplying; std::future<SymptomAcceptance> pointerRecording; std::optional<GuidedPointerTrial> completedPointerTrial; std::chrono::steady_clock::time_point symptomExpires; bool publicResearchReading=false,storagePreflightReading=false,aiReading=false;
     std::future<DesktopRepairReview<PointerRepair>> pointerReviewing;
     std::optional<PointerRepair> pointerPlan; bool pointerReviewCancelled=false;
     RepairReviewSession repairReview; RepairReviewSnapshot reviewView;
     bool reviewVisible=false,repairCatalog=false; std::size_t reviewPage=0,reviewSeen=0,reviewPages=1;
     std::string reviewAnswer;
     std::string repairHost;
+    bool technologyFormVisible=false,applicationForm=false,technologyManager=false; unsigned technologyChoice=0; std::string technologyPath; GuiEditor technologyEditor;
+    void closeTechnologyForm(){technologyFormVisible=false;applicationForm=false;technologyManager=false;technologyPath.clear();technologyEditor.reset(technologyPath);}
     bool recoveryFormVisible=false; RecoveryForm recoveryForm;
     void closeRecoveryForm(){recoveryFormVisible=false;recoveryForm.reset(RecoveryRoute::Initramfs);}
     bool openRecoveryFormReview(){
@@ -303,7 +319,7 @@ struct UI {
         repairCatalog=false;repairHost.clear();reviewView=repairReview.snapshot();reviewVisible=true;reviewPage=reviewSeen=0;reviewPages=1;reviewAnswer.clear();return true;
     }
     bool openRepairReview(bool graphics){return openRepairRoute(graphics?3:0);}
-    bool submitReview(){if(!reviewVisible||!reviewView.waiting||reviewSeen<reviewPages)return false;const bool ok=repairReview.submit(reviewView.request,reviewAnswer);reviewAnswer.clear();reviewSeen=0;return ok;}
+    bool submitReview(){if(!reviewVisible||!reviewView.waiting||reviewView.cancelled||reviewView.overflow||reviewSeen<reviewPages)return false;const bool ok=repairReview.submit(reviewView.request,reviewAnswer);reviewAnswer.clear();reviewSeen=0;return ok;}
     bool busy()const{return repairReview.active()||desktop.repairPassActive()||desktopKeeping.valid()||serviceReading.valid()||pointerRestoring.valid()||themeReviewing.valid()||themeApplying.valid()||maintenanceChecking.valid()||cacheApplying.valid()||pointerRecording.valid()||pointerReviewing.valid()||pointerApplying.valid()||deepReading.valid()||smartReading.valid()||job.active()||copying.valid()||scanning.valid()||(updateChecking.valid()&&!automaticCheck);}
     CacheReview cache; std::future<CleanResult> cacheApplying; ProcessReview process; CleanSummary summary; std::string message="Choose an action. Nothing runs automatically.";
     StartupReview startup; StartupInventory startupList; PackageAudit packages; std::optional<StartupEntry> startupSelected;
@@ -312,13 +328,13 @@ struct UI {
     bool tasks=false, startupPage=false, maintenancePage=false, toolsPage=false, advancedPage=false, systemServices=false, storagePage=false; std::vector<OfflineDevice> offlineList; std::optional<OfflineDevice> offlineSelected,offlineChecked,offlineTarget; bool offlineRevalidate=false, offlineFix=false; std::chrono::steady_clock::time_point offlineCheckedAt,serviceExpires; CompressionEvidence compression; bool trimPreview=false; int packagePreview=0; std::string packageToken; std::chrono::steady_clock::time_point packageExpires; std::chrono::steady_clock::time_point trimExpires; Job job; Operation operation=Operation::Audit; std::optional<Command> planned; std::chrono::steady_clock::time_point expires; std::vector<Service> services; std::optional<Service> selectedService; std::vector<std::string> output; bool serviceListFresh=false, cleanPreview=false; std::chrono::steady_clock::time_point previewExpires; std::size_t outputPage=0; int pending=0; std::size_t page=0; std::optional<Process> selected;
     bool closeAllowed()const{return !busy()&&!updateChecking.valid();}
     void requestAdminLock(){palette.close();if(repairReview.active()){repairReview.cancel();message="Repair approvals revoked; an in-flight operation may finish.";return;}if(desktop.repairPassActive()){message="Close the separate repair terminal to end its administrator session.";return;}if(themeReviewing.valid())themeReviewCancelled=true;if(pointerReviewing.valid())pointerReviewCancelled=true;if(pending){cancel();packagePreview=0;trimPreview=false;cleanPreview=false;offlineTarget.reset();offlineChecked.reset();}if(job.adminStatus().find("inspect outcome")!=std::string::npos){message="Inspect system state; close and reopen SysPulse before retrying.";return;}if(job.lockAdmin()){revokeAdminAfterJob=false;message="Administrator session locked.";}else if(job.active()){revokeAdminAfterJob=true;message="Administrator lock queued until the current operation finishes.";}}
-    void cancel(){if(themeReviewing.valid())themeReviewCancelled=true;themePlan.reset();sharedReport.clear();aiRequest.clear();aiEvidence.clear();if(pointerReviewing.valid())pointerReviewCancelled=true;pointerPlan.reset();backup.cancel();backupPlan.reset();pending=0;planned.reset();cache.cancel();process.cancel();startup.cancel();}
+    void cancel(){if(themeReviewing.valid())themeReviewCancelled=true;themePlan.reset();sharedReport.clear();sharedFormat=ReportFormat::Text;aiRequest.clear();aiEvidence.clear();if(pointerReviewing.valid())pointerReviewCancelled=true;pointerPlan.reset();backup.cancel();backupPlan.reset();pending=0;planned.reset();cache.cancel();process.cancel();startup.cancel();}
 };
 LearningContext contextFor(const HealthEvidence& h){if(h.rootBytes&&h.rootBytes->total&&h.rootBytes->available<=h.rootBytes->total&&static_cast<double>(h.rootBytes->available)/h.rootBytes->total<0.15)return LearningContext::Disk;if(h.memory&&h.memory->totalKiB&&h.memory->availableKiB<=h.memory->totalKiB&&static_cast<double>(h.memory->availableKiB)/h.memory->totalKiB<0.15)return LearningContext::Memory;if(!h.memory||!h.rootBytes||!h.memory->totalKiB||h.memory->availableKiB>h.memory->totalKiB||!h.rootBytes->total||h.rootBytes->available>h.rootBytes->total)return LearningContext::Unknown;return LearningContext::Normal;}
 std::string learnedAdvice(LearningContext context,LearningAction action){const auto h=readLearningHistory();return h&&actionHistory(*h,context,action).demoted()?" History: repeated poor outcomes; manual review preferred.":"";}
 std::string fitText(const Canvas& c,std::string text,int pixels,bool large=false){if(pixels<=0)return {};text=displayUtf8(text);if(c.textWidth(text,large)<=pixels)return text;if(c.textWidth("...",large)>pixels)return {};const auto bounds=guiGraphemes(text);std::size_t low=0,high=bounds.size()-1;while(low<high){const auto mid=low+(high-low+1)/2;if(c.textWidth(text.substr(0,bounds[mid])+"...",large)<=pixels)low=mid;else high=mid-1;}return text.substr(0,bounds[low])+"...";}
 // Wrap display-only report text at grapheme boundaries; export retains exact original text.
-constexpr int aiReportRows(int height){return std::clamp((height-126-425)/15+1,1,60);}
+constexpr int aiReportRows(int height,bool expanded){return DiagnosisLayout{0,height,expanded}.rows();}
 std::vector<std::string> reportRows(const Canvas& c,const std::string& report,int pixels){
     std::vector<std::string> rows;std::istringstream in(report);std::string line;
     while(std::getline(in,line)){line=displayUtf8(line);if(line.empty()){rows.emplace_back();continue;}
@@ -330,6 +346,9 @@ std::vector<std::string> reportRows(const Canvas& c,const std::string& report,in
             rows.push_back(line.substr(bounds[start],bounds[lo]-bounds[start]));start=lo;
         }
     }return rows;
+}
+std::vector<std::string> commandDisplayRows(const Canvas& c,const std::vector<std::string>& lines,int pixels){
+    std::string text;for(const auto& line:lines){text+=line;text+='\n';}return reportRows(c,text,pixels);
 }
 // Logical-order editing indicator is never part of the exact byte review.
 std::string editPreview(const Canvas& c,const std::string& value,const GuiEditor& editor,int pixels){
@@ -362,18 +381,17 @@ void button(Canvas& c,int x,int y,int w,const std::string& label,bool primary=fa
     enabled=enabled&&!c.blocked;
     const bool over=enabled&&c.hot(x,y,w,30);if(over)c.hoverLabel=label;
     const auto fg=!enabled?c.disabledInk:primary?c.white:c.ink;
-    c.rounded(x,y+1,w,30,c.shadow,7);
-    c.rounded(x,y,w,30,enabled&&primary?(over?c.accentHover:c.accent):over?c.blue:c.line,7);
-    if(!primary||!enabled)c.rounded(x+1,y+1,w-2,28,enabled?(over?c.hover:c.card):c.soft,6);
-    const bool glyph=!c.blocked&&label.rfind("Confirm",0)!=0&&label!="Cancel"&&label!="Previous"&&label!="Next"&&w>=116&&c.textWidth(label)<=w-43;
-    if(glyph)navIcon(c,actionIcon(label),x+9,y+6,enabled?(primary?c.white:c.blue):c.disabledInk);
-    const int inset=glyph?35:9;
-    c.text(x+inset,y+20,fitText(c,label,w-inset-9),fg);
+    const bool check=label.rfind("[x] ",0)==0||label.rfind("[ ] ",0)==0;
+    c.rounded(x,y,w,30,enabled&&primary&&!check?(over?c.accentHover:c.accent):over?c.blue:c.line,7);
+    if(!primary||!enabled||check)c.rounded(x+1,y+1,w-2,28,enabled?(over?c.hover:c.card):c.soft,6);
+    if(check){const bool on=label[1]=='x';c.rounded(x+8,y+7,16,16,on&&enabled?c.accent:c.line,4);if(!on||!enabled)c.rounded(x+9,y+8,14,14,c.card,3);if(on){const auto tick=enabled?c.white:c.disabledInk;c.drawLine(x+12,y+15,x+15,y+18,tick);c.drawLine(x+15,y+18,x+21,y+11,tick);}c.text(x+32,y+20,fitText(c,label.substr(4),w-40),enabled?c.ink:c.disabledInk);}
+    else{const auto shown=fitText(c,label,w-16);c.text(x+(w-c.textWidth(shown))/2,y+20,shown,fg);}
     c.registerButton(x,y,w,30,enabled,label);
 }
+void fieldFrame(Canvas& c,const GuiRect& r,bool active){c.rounded(r.x,r.y,r.w,r.h,active?c.blue:c.line,6);c.rounded(r.x+1,r.y+1,r.w-2,r.h-2,active?c.focusFill:c.card,5);}
 void tile(Canvas& c,const GuiRect& r,const std::string& label,const std::string& description,GuiPage icon,bool primary=false,bool enabled=true){
     enabled=enabled&&!c.blocked;const bool over=enabled&&c.hot(r.x,r.y,r.w,r.h);if(over)c.hoverLabel=label+" | "+description;
-    c.rounded(r.x,r.y+2,r.w,r.h,c.shadow,10);c.rounded(r.x,r.y,r.w,r.h,over?c.blue:primary?c.accent:c.line,10);c.rounded(r.x+1,r.y+1,r.w-2,r.h-2,over?c.hover:enabled?c.card:c.soft,9);
+    c.rounded(r.x,r.y,r.w,r.h,over?c.blue:primary?c.accent:c.line,10);c.rounded(r.x+1,r.y+1,r.w-2,r.h-2,over?c.hover:enabled?c.card:c.soft,9);
     iconBadge(c,icon,r.x+9,r.y+(r.h-32)/2,32,primary,enabled);
     c.text(r.x+50,r.y+19,fitText(c,label,r.w-60),enabled?c.ink:c.disabledInk);c.text(r.x+50,r.y+36,fitText(c,description,r.w-60),c.muted);
     c.registerButton(r.x,r.y,r.w,r.h,enabled,label);
@@ -399,7 +417,7 @@ void navIcon(Canvas& c,GuiPage page,int x,int y,unsigned long color){
 }
 void sidebar(Canvas& c,const GuiLayout& l,int height,const UI& ui){
     if(!l.sidebar)return;
-    c.gradient(0,0,l.sidebar,height,c.sidebarTone,c.heroEnd);c.rect(l.sidebar-1,0,1,height,c.line);
+    c.rect(0,0,l.sidebar,height,c.sidebarTone);c.rect(l.sidebar-1,0,1,height,c.line);
     c.rounded(9,16,34,34,c.accent,9);c.drawLine(14,33,20,33,c.white);c.drawLine(20,33,24,24,c.white);c.drawLine(24,24,29,42,c.white);c.drawLine(29,42,33,31,c.white);c.drawLine(33,31,38,31,c.white);
     if(l.expanded()){c.text(56,31,"SysPulse",c.ink,true);const std::string_view build=SYSPULSE_BUILD_VERSION;const auto start=build.find("~native.r");const auto end=build.find('+',start==build.npos?0:start);const auto label=start!=build.npos&&end!=build.npos&&end>start+9?"XFCE / R"+std::string(build.substr(start+9,end-start-9))+" CANDIDATE":std::string("XFCE / CANDIDATE");c.text(56,47,fitText(c,label,166),c.muted);}
     for(std::size_t i=0;i<guiPages.size();++i){const auto y=l.navY(i);const auto& item=guiPages[i];if(l.expanded()&&(i==0||i==4||i==8))c.text(15,y-8,i==0?"WORKSPACE":i==4?"SYSTEM":"TOOLS",c.muted);
@@ -450,34 +468,72 @@ void performanceDetail(Canvas& c,int width,int height,const std::optional<Rates>
     else if(device){c.text(sx,y+48,fitText(c,device->name,sw,true),tone,true);c.text(sx,y+72,fitText(c,(disk?"Read: ":"Receive: ")+throughput(device->readBytesPerSecond),sw),tone);c.text(sx,y+96,fitText(c,(disk?"Write: ":"Send: ")+throughput(device->writeBytesPerSecond),sw),c.green);}else c.text(sx,y+48,fitText(c,"No measured device",sw),c.muted);
     const auto count=detailCount(ui,rates,width,height);button(c,38,height-135,100,"Previous",false,ui.page>0);button(c,150,height-135,100,"Next",false,ui.page+1<count);c.text(262,height-115,fitText(c,"Page "+std::to_string(ui.page+1)+" / "+std::to_string(count)+"  |  Select same metric for summary",width-306),c.muted);
 }
+constexpr std::array<const char*,8> evidenceRoutes{"duplicate-verify","image-fingerprint","rescue-map","lynis-report","cleanerml-review","cleanerml-plan","ai-review-archive","filesystem-signature"};
+constexpr std::array<const char*,8> evidenceLabels{"Find duplicates","SHA256 fingerprint","ddrescue map","Lynis report","CleanerML rule review","CleanerML digest review","AI qualification ZIP","Filesystem signature"};
 void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,const HealthEvidence& health,const Inspection& inventory,UI& ui){
+    if(ui.technologyFormVisible){
+        const auto previous=c.beginModal(ui.technologyManager?6:ui.applicationForm?1:2);c.backdrop(width,height);c.rect(0,0,width,4,c.accent);
+        if(ui.technologyManager){
+            const TechnologyManagerLayout m{width,height};const auto& ids=optionalTechnologyIds();
+            c.title(28,42,"Open-source Technology Manager");c.text(28,68,fitText(c,"Select a tool. Preview, qualify, or open the separate reviewed maintenance wizard.",width-56),c.muted);
+            c.panel(20,85,width-40,293);
+            for(unsigned i=0;i<ids.size();++i){const auto r=m.choice(static_cast<int>(i));button(c,r.x,r.y,r.w,std::string(ids[i]),ui.technologyChoice==i);}
+            const auto id=ids[ui.technologyChoice];const auto prerequisites=technologyQualificationPrerequisites(id);
+            const auto detail=m.details();c.panel(detail.x,detail.y,detail.w,detail.h);
+            const auto& catalog=technologyCatalog();const auto item=std::find_if(catalog.begin(),catalog.end(),[&](const auto& t){return id==t.id;});
+            const auto package=technologyInstallPackage(id);
+            c.text(34,detail.y+24,fitText(c,"Selected: "+std::string(id)+(item==catalog.end()?"":" | "+std::string(item->stage)),width-68,true),c.ink,true);
+            if(item!=catalog.end())c.text(34,detail.y+46,fitText(c,item->purpose,width-68),c.muted);
+            const auto present=std::count_if(prerequisites.begin(),prerequisites.end(),[](const auto& path){return adminTrustedExecutable(path);});
+            const bool available=present==static_cast<std::ptrdiff_t>(prerequisites.size());
+            const std::string presence=prerequisites.empty()?"No disposable fixture route for this tool.":"Trusted fixture prerequisites: "+std::to_string(present)+" / "+std::to_string(prerequisites.size())+(available?" present":" — missing or untrusted");
+            c.text(34,detail.y+70,fitText(c,presence,width-68,true),prerequisites.empty()?c.muted:available?c.ink:c.warning,true);
+            c.text(34,detail.y+92,fitText(c,package.empty()?"APT preview only; no managed installation handoff.":"Reviewed install package: "+std::string(package),width-68),c.ink);
+            c.text(34,detail.y+114,fitText(c,"Presence is not qualification. Run a disposable fixture or review the private receipt in inventory.",width-68),c.muted);
+            c.text(34,detail.y+136,fitText(c,"No device, user repository or cloud changes are made by a fixture.",width-68),c.muted);
+            const char* actions[]={"Back","APT preview","Run fixture","Install review"};for(int i=0;i<4;++i){const auto r=m.action(i);button(c,r.x,r.y,r.w,actions[i],false,(i!=2||!prerequisites.empty())&&(i!=3||!technologyInstallPackage(id).empty()));}
+            c.endModal(previous,"Back");return;
+        }
+        if(ui.applicationForm){c.title(28,42,"Application package review");c.text(28,68,fitText(c,"Exact Debian package name. Tab moves focus; Enter activates buttons; Escape goes back.",width-56),c.muted);c.panel(20,90,width-40,145);c.text(28,120,"Package name (example: vlc or firefox)",c.ink,true);fieldFrame(c,{28,138,width-56,36},previous.empty()||previous=="Input: package");c.registerButton(28,138,width-56,36,true,"Input: package");if(previous.empty()||previous=="Input: package"){if(!c.editorText(38,161,width-76,ui.technologyPath,ui.technologyEditor))c.text(38,161,editPreview(c,ui.technologyPath,ui.technologyEditor,width-76),c.ink);}else c.text(38,161,fitText(c,ui.technologyPath,width-76),c.ink);c.text(28,210,"Read-only APT simulation; possible user-data leftovers are not proof of ownership.",c.muted);button(c,28,height-40,160,"Back");button(c,200,height-40,190,"Review package",false,validApplicationPackage(ui.technologyPath));c.endModal(previous,"Input: package");return;}
+        c.title(28,42,"Native technology evidence");c.text(28,68,"Read-only inspection. Tab moves focus; Enter activates buttons; Escape goes back.",c.muted);
+        c.panel(20,83,width-40,170);c.panel(20,259,width-40,111);const int tw=(width-80)/2;for(unsigned i=0;i<evidenceLabels.size();++i)button(c,28+static_cast<int>(i%2)*(tw+24),90+42*static_cast<int>(i/2),tw,evidenceLabels[i],ui.technologyChoice==i);
+        c.text(28,269,ui.technologyChoice==0?"Absolute directory path (nonrecursive)":"Absolute file path",c.ink,true);
+        fieldFrame(c,{28,286,width-56,36},previous.empty()||previous=="Input: path");c.registerButton(28,286,width-56,36,true,"Input: path");
+        if(previous.empty()||previous=="Input: path"){if(!c.editorText(38,309,width-76,ui.technologyPath,ui.technologyEditor))c.text(38,309,editPreview(c,ui.technologyPath,ui.technologyEditor,width-76),c.ink);}else c.text(38,309,fitText(c,ui.technologyPath,width-76),c.ink);
+        const char* descriptions[]={"Up to 4096 entries; 64 MiB per file, 256 MiB total hashing.","SHA256 for a regular file up to 8 GiB; 60-second read budget.","Map coverage counters only; not image integrity or device identity.","Imported warning and suggestion counts; no security audit executed.","Restricted exact cache-file rule review; no deletion or path expansion.","Review exact cache-file SHA256 and size; no deletion or file content export.","Verify V2 qualification ZIP and show reported counts; no provider activation.","Native libblkid: identify a regular disk image; no mount or repair."};
+        c.text(28,352,fitText(c,descriptions[ui.technologyChoice],width-56),c.muted);
+        button(c,28,height-40,160,"Back");button(c,200,height-40,190,"Collect evidence",false,!ui.technologyPath.empty()&&ui.technologyPath.front()=='/');c.endModal(previous,"Input: path");return;
+    }
     if(ui.recoveryFormVisible){
-        c.origin=0;c.clearTargets();c.focus=-1;c.blocked=false;c.backdrop(width,height);c.rect(0,0,width,4,c.accent);
-        c.title(28,42,"Boot and offline recovery");c.text(28,68,fitText(c,"Offline recovery only. Private image transactions can replace a reviewed regular file; never a physical disk.",width-56),c.muted);
-        constexpr const char* names[]{"Initramfs","Driver indexes","GRUB rescue","Offline image","Stage boot file","Backup image","Restore image"};
-        const int tw=(width-64)/7;
-        for(unsigned i=0;i<7;++i)button(c,28+static_cast<int>(i)*tw,83,tw-4,names[i],static_cast<unsigned>(ui.recoveryForm.route)==i);
-        button(c,28,119,220,"Replace private image",ui.recoveryForm.route==RecoveryRoute::ApplyImageTransaction);button(c,260,119,220,"Recover held image",ui.recoveryForm.route==RecoveryRoute::RecoverImageTransaction);
-        for(std::size_t i=0;i<ui.recoveryForm.count();++i){const int y=160+static_cast<int>(i)*43;const int lx=std::min(280,width/3);c.text(28,y+20,fitText(c,ui.recoveryForm.label(i),lx-16),c.ink);c.rounded(28+lx,y,width-56-lx,30,ui.recoveryForm.selected==i?c.accent:c.line,4);c.rounded(29+lx,y+1,width-58-lx,28,c.card,4);auto value=ui.recoveryForm.values[i];if(ui.recoveryForm.selected==i)value+="|";c.text(36+lx,y+20,fitText(c,value,width-74-lx),c.ink);}
-        c.text(28,height-86,fitText(c,"Use absolute workspace paths and simple .img names for transactions. Tab selects fields; review exact values.",width-56),c.muted);
-        button(c,28,height-40,160,"Back");button(c,200,height-40,190,"Review recovery",false,ui.recoveryForm.valid());c.frameReady=true;XFlush(c.d);return;
+        const auto previous=c.beginModal(3);c.backdrop(width,height);c.rect(0,0,width,4,c.accent);
+        const bool cloud=static_cast<unsigned>(ui.recoveryForm.route)>=static_cast<unsigned>(RecoveryRoute::CloudKey);
+        c.title(28,42,cloud?"User-owned cloud backup (experimental)":"Boot and offline recovery");c.text(28,68,fitText(c,cloud?"Local authenticated encryption | direct Dropbox OAuth (experimental) | managed rclone adapter":"Offline recovery only. Private image transactions can replace a reviewed regular file; never a physical disk.",width-56),c.muted);
+        static_assert(static_cast<int>(RecoveryRoute::CloudKey)==9&&static_cast<int>(RecoveryRoute::CloudAdapterMaintenance)==49);
+        constexpr const char* names[]{"Initramfs","Driver indexes","GRUB rescue","Offline image","Stage boot file","Backup image","Restore image","Replace private image","Recover held image","Create key","Encrypt file","Restore file","Verify file","Upload","Fetch","Seal tree","Restore tree","Check account","New profile","Run due","Pause","Resume","Local timer","Restore local","Cloud grant","Cloud run","Revoke cloud","Cloud timer","Verify cloud","Connect Dropbox","Upload archive","Fetch archive","Enable schedule","Run schedule","Revoke schedule","Export timer","Verify remote","Reauthorize","Disconnect","Backup inventory","Verify snapshot","Restore snapshot","Export ticket","Restore ticket","Create delta","Restore delta","Upload delta","Fetch delta","Connect provider","Adapter maintenance"};
+        const RecoverySelector selector{width,static_cast<int>(ui.recoveryForm.route)};
+        c.panel(20,77,width-40,selector.field(0).y-85);
+        if(cloud){constexpr const char* groups[]{"Encryption & files","Local / cloud schedules","Dropbox account","History & adapters"};for(int i=0;i<4;++i){const auto r=selector.tab(i);button(c,r.x,r.y,r.w,groups[i],selector.group()==i);}}
+        for(int i=0;i<selector.count(selector.group());++i){const auto r=selector.button(i);const int route=selector.first(selector.group())+i;button(c,r.x,r.y,r.w,names[route],route==selector.route);}
+        for(std::size_t i=0;i<ui.recoveryForm.count();++i){const auto r=selector.field(static_cast<int>(i));c.text(28,r.y+20,fitText(c,ui.recoveryForm.label(i),r.x-44),c.ink);const auto name="Input: "+std::to_string(i);const bool active=(previous.empty()&&ui.recoveryForm.selected==i)||previous==name;fieldFrame(c,r,active);c.registerButton(r.x,r.y,r.w,r.h,true,name);auto value=ui.recoveryForm.values[i];if(active)value+="|";c.text(r.x+8,r.y+20,fitText(c,value,r.w-16),c.ink);}
+        c.text(28,height-86,fitText(c,cloud?"Tree limit 1 GiB; rclone 256 MiB. Delta requires exact full base; R137 Dropbox live qualified; newer features preview.":"Use absolute workspace paths and simple .img names for transactions. Tab selects fields and actions; Enter activates a focused button.",width-56),c.muted);
+        button(c,28,height-40,160,"Back");button(c,200,height-40,190,cloud?"Review cloud action":"Review recovery",false,ui.recoveryForm.valid());c.endModal(previous,ui.recoveryForm.count()?"Input: "+std::to_string(ui.recoveryForm.selected):"Back");return;
     }
     if(ui.repairCatalog){
-        c.origin=0;c.clearTargets();c.focus=-1;c.blocked=false;c.backdrop(width,height);c.rect(0,0,width,4,c.accent);
-        c.title(28,42,"Repair catalog");c.text(28,68,"Choose a native recovery route. Nothing is authorized by choosing a route.",c.muted);
+        const auto previous=c.beginModal(4);c.backdrop(width,height);c.rect(0,0,width,4,c.accent);
+        c.title(28,42,"Repair catalog");c.text(28,68,"Choose a recovery route. Tab moves focus; Enter activates buttons; no action is authorized.",c.muted);
         constexpr std::array<const char*,9> names{"Coordinated system repair","Package recovery / pending record","Service recovery / pending record","Graphics compositor trial","Pointer configuration trial","GTK theme trial","Keyboard Slow Keys trial","Keyboard Bounce Keys trial","Keyboard Sticky Keys trial"};
-        const int tileW=(width-80)/2;
+        c.panel(20,90,width-40,274);c.panel(20,377,width-40,149);const int tileW=(width-80)/2;
         for(unsigned i=0;i<names.size();++i)button(c,28+static_cast<int>(i%2)*(tileW+24),100+static_cast<int>(i/2)*54,tileW,names[i]);
         c.text(28,394,"DNS hostname or USB topology port (e.g. 1-2.3); inspect USB inventory first",c.ink);
-        c.rounded(28,409,width-56,32,c.line,5);c.rounded(29,410,width-58,30,c.card,5);c.text(38,431,fitText(c,ui.repairHost.empty()?"Type hostname or USB port here":ui.repairHost+"|",width-80),c.ink);
+        fieldFrame(c,{28,409,width-56,32},previous.empty()||previous=="Input: host");c.registerButton(28,409,width-56,32,true,"Input: host");c.text(38,431,fitText(c,ui.repairHost.empty()?"Type hostname or USB port here":ui.repairHost+((previous.empty()||previous=="Input: host")?"|":""),width-80),c.ink);
         button(c,28,452,200,"Review DNS recovery",false,validDnsHost(ui.repairHost));
         button(c,240,452,200,"Review USB power",false,validUsbPort(ui.repairHost));
         button(c,452,452,160,"USB inventory");
         button(c,28,492,300,"Boot and offline recovery");c.text(340,512,fitText(c,"Experimental: incorrect offline targets can cause data loss.",width-368),c.dark?c.color("#ff9baf"):c.accent);
-        button(c,28,height-40,160,"Back to diagnosis");c.frameReady=true;XFlush(c.d);return;
+        button(c,28,height-40,160,"Back to diagnosis");c.endModal(previous,"Input: host");return;
     }
     if(ui.reviewVisible){
-        c.origin=0;c.clearTargets();c.focus=-1;c.blocked=false;c.backdrop(width,height);c.rect(0,0,width,4,c.accent);
+        const auto previous=c.beginModal(5);c.backdrop(width,height);c.rect(0,0,width,4,c.accent);
         c.title(28,42,"Maintenance and recovery review");
         c.text(28,68,fitText(c,"Native repair worker | explicit consent per operation | no AI execution authority",width-56),c.muted);
         c.panel(24,88,width-48,height-240);
@@ -489,15 +545,17 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
         if(ui.reviewView.waiting&&ui.reviewPage==ui.reviewSeen)++ui.reviewSeen;
         button(c,24,height-140,100,"Previous",false,ui.reviewPage>0);button(c,136,height-140,100,"Next page",false,ui.reviewPage+1<ui.reviewPages);
         c.text(250,height-120,"Page "+std::to_string(ui.reviewPage+1)+" / "+std::to_string(ui.reviewPages),c.muted);
-        std::string status=ui.reviewView.overflow?"Review incomplete or unsafe output: further approvals blocked.":ui.reviewView.cancelled?"Cancelled: no further approvals; inspect any in-flight outcome.":ui.reviewView.waiting?"Read every page, then type the exact requested response.":ui.reviewView.running?"Collecting evidence or executing a reviewed operation. Keep open.":"Worker finished (exit "+std::to_string(ui.reviewView.result)+"). Read the actual evidence; no symptom success assumed.";
+        std::string status=ui.reviewView.overflow?"Review incomplete or unsafe output: further approvals blocked.":ui.reviewView.cancelled?"Cancelled: no further approvals; inspect any in-flight outcome.":ui.reviewView.waiting?"Read every page, type the exact response, then Tab to Submit and activate it.":ui.reviewView.running?"Collecting evidence or executing a reviewed operation. Keep open.":"Worker finished (exit "+std::to_string(ui.reviewView.result)+"). Read the actual evidence; no symptom success assumed.";
         c.text(28,height-94,fitText(c,status,width-56),c.ink);
-        c.rounded(28,height-80,width-56,30,c.line,5);c.rounded(29,height-79,width-58,28,c.card,5);
-        c.text(38,height-60,fitText(c,ui.reviewView.waiting?(ui.reviewAnswer.empty()?"Type exact response here (keyboard)":ui.reviewAnswer+"|"):"No response requested",width-76),ui.reviewView.waiting?c.ink:c.muted);
-        button(c,28,height-40,190,"Submit exact response",true,ui.reviewView.waiting&&ui.reviewSeen>=ui.reviewPages&&!ui.reviewView.cancelled);
+        fieldFrame(c,{28,height-80,width-56,30},ui.reviewView.waiting&&(previous.empty()||previous=="Input: response"));if(ui.reviewView.waiting&&!ui.reviewView.cancelled&&!ui.reviewView.overflow)c.registerButton(28,height-80,width-56,30,true,"Input: response");
+        c.text(38,height-60,fitText(c,ui.reviewView.waiting?(ui.reviewAnswer.empty()?"Type exact response here (keyboard)":ui.reviewAnswer+((previous.empty()||previous=="Input: response")?"|":"")):"No response requested",width-76),ui.reviewView.waiting?c.ink:c.muted);
+        button(c,28,height-40,190,"Submit exact response",true,ui.reviewView.waiting&&ui.reviewSeen>=ui.reviewPages&&!ui.reviewView.cancelled&&!ui.reviewView.overflow);
         button(c,230,height-40,180,ui.reviewView.running?"Cancel further actions":"Close review");
-        c.frameReady=true;XFlush(c.d);return;
+        c.endModal(previous,ui.reviewView.waiting&&!ui.reviewView.cancelled&&!ui.reviewView.overflow?"Input: response":ui.reviewView.running?"Cancel further actions":"Close review");return;
     }
 
+    if(c.modalScope)c.focus=-1;
+    c.modalScope=0;
     if(ui.palette.active()&&!ui.pending&&!ui.busy()){
         c.origin=0;c.clearTargets();c.focus=-1;c.blocked=true;
         c.backdrop(width,height);c.rect(0,0,width,4,c.accent);
@@ -505,7 +563,7 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
         if(p.w>0){
             c.panel(p.x,p.y,p.w,p.h);c.title(p.x+20,p.y+34,"Find a workspace");
             c.text(p.x+p.w-64,p.y+32,"Esc",c.muted);
-            c.rounded(f.x,f.y,f.w,f.h,c.line,6);c.rounded(f.x+1,f.y+1,f.w-2,f.h-2,c.soft,5);
+            fieldFrame(c,f,true);
             const auto& query=ui.palette.query();std::string shown=query;
             while(!shown.empty()&&c.textWidth(shown+"|")>f.w-28)shown.erase(0,1);
             c.text(f.x+12,f.y+25,query.empty()?"Search CPU, services, backup...":shown+"|",query.empty()?c.muted:c.ink);
@@ -514,7 +572,7 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
             for(std::size_t i=0;i<hits.size();++i){const auto r=l.row(i);const auto page=hits[i].page;const bool selected=i==ui.palette.selected();
                 if(selected)c.rounded(r.x,r.y,r.w,r.h,c.selected,6);
                 navIcon(c,page,r.x+12,r.y+8,selected?c.accent:c.muted);
-                c.text(r.x+44,r.y+22,guiPages[static_cast<std::size_t>(page)].label,selected?c.accent:c.ink);
+                c.text(r.x+44,r.y+22,guiPages[static_cast<std::size_t>(page)].label,selected?c.danger:c.ink);
                 c.text(r.x+r.w-48,r.y+22,"F"+std::to_string(static_cast<std::size_t>(page)+1),c.muted);
             }
             c.text(p.x+20,p.y+p.h-20,"Up / Down  |  Enter to open  |  Esc to cancel",c.muted);
@@ -550,18 +608,18 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
         c.origin=0;c.restoreFocus(oldFocus,false);c.focusRing();c.frameReady=true;XFlush(c.d);return;
     }
     c.hero(24,76,width-48,69);c.rect(25,86,3,43,c.accent);
-    c.text(40,99,ui.scanPage?"Scoped storage evidence":ui.performancePage?"Live resource observatory":ui.tasks?"Process controls":ui.startupPage?"Startup controls":ui.maintenancePage?"Maintenance workspace":ui.backupPage?"Recovery tools":ui.hubPage?(ui.aiPage?"Guided diagnosis and recovery":"Local desktop and reports"):ui.samplingPaused?"System care - sampling paused":"System care and maintenance",c.ink,true);const int bw=(width-80-30)/4;
+    c.text(40,99,ui.scanPage?"Scoped storage evidence":ui.performancePage?"Live resource observatory":ui.tasks?"Process controls":ui.startupPage?"Startup controls":ui.maintenancePage?"Maintenance workspace":ui.backupPage?"Recovery tools":ui.hubPage?(ui.aiPage?"Guided diagnosis and recovery":"Local desktop and reports"):ui.samplingPaused?"Monitoring paused - frozen values":"System care - low-impact monitoring (5s)",c.ink,true);const int bw=(width-80-30)/4;
     if(ui.scanPage)c.text(40,128,"Read-only inventory. Protected root scan returns aggregates only.",c.muted);else {
     const bool enabled=!ui.pending&&!ui.busy();
     if(pageOf(ui)==GuiPage::Overview){
         button(c,40,108,bw,width<780?"Analyze health":"Analyze system health",true,enabled);
         button(c,40+bw+10,108,bw,width<780?"Review cache":"Review cache cleanup",false,enabled);
         button(c,40+2*(bw+10),108,bw,"Task manager",false,enabled);
-        button(c,40+3*(bw+10),108,bw,"AI diagnosis",false,enabled);
+        button(c,40+3*(bw+10),108,bw,ui.samplingPaused?"Resume monitor":"Pause monitor",ui.samplingPaused,enabled);
     }else if(ui.performancePage){
         button(c,40,108,bw,ui.samplingPaused?"Resume sampling":"Pause sampling",true,enabled);button(c,40+bw+10,108,bw,"Sample: "+std::to_string(ui.sampleSeconds)+"s",false,enabled);button(c,40+2*(bw+10),108,bw,"Task manager",false,enabled);button(c,40+3*(bw+10),108,bw,ui.performanceView==PerformanceView::Summary?"Overview":"Resource summary",false,enabled);
     }else if(ui.hubPage&&ui.aiPage){
-        button(c,40,108,bw,"Intelligent diagnosis",true,enabled);button(c,40+bw+10,108,bw,"Local diagnosis",false,enabled);button(c,40+2*(bw+10),108,bw,"Maintenance cycle",false,enabled);button(c,40+3*(bw+10),108,bw,"Repair catalog",false,enabled);
+        button(c,40,108,bw,"Intelligent diagnosis",true,enabled);button(c,40+bw+10,108,bw,"Online opinions",false,enabled&&ui.adaptiveAiEnabled);button(c,40+2*(bw+10),108,bw,"Maintenance cycle",false,enabled);button(c,40+3*(bw+10),108,bw,"Repair catalog",false,enabled);
     }else if(ui.hubPage){
         button(c,40,108,bw,"Repair & optimize",false,enabled);button(c,40+bw+10,108,bw,"Diagnosis wizard",true,enabled);button(c,40+2*(bw+10),108,bw,"Web research",false,enabled);button(c,40+3*(bw+10),108,bw,ui.completedPointerTrial?"Record result":ui.pointerRestore?"Restore pointer":"Pointer repair",false,enabled);
     }else{
@@ -570,23 +628,34 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
     button(c,40+2*(bw+10),108,bw,"Startup / APT",false,enabled);
     button(c,40+3*(bw+10),108,bw,ui.maintenancePage&&!ui.toolsPage&&!ui.advancedPage&&!ui.storagePage?(width<780?"Refresh list":"Refresh services"):"Maintenance",false,enabled);}}
     if(ui.hubPage&&ui.aiPage){
-        c.panel(24,153,width-48,height-238);
+        const DiagnosisLayout dl{width,height,ui.reportFocus};
+        if(!ui.reportFocus){c.panel(24,153,width-48,222);
         const int stepW=(width-92)/2;
         const auto step=[&](int x,int y,const char* name,const char* detail,GuiPage icon){tile(c,{x,y,stepW,48},name,detail,icon);};
-        step(38,167,"1  Intelligent diagnosis","Collect evidence and compare online findings",GuiPage::Overview);
-        step(46+stepW,167,"2  Local checks","Inspect health without online requests",GuiPage::AiRecovery);
+        step(38,167,"1  Intelligent diagnosis",width<800?"Local expert review":"Native expert review + opted-in web research",GuiPage::Overview);
+        step(46+stepW,167,"2  Online opinions",width<800?"Optional AI; consent required":"Optional qualified AI; consent required",GuiPage::AiRecovery);
         step(38,223,"3  Review repairs","Choose a native recovery action",GuiPage::SystemTools);
-        step(46+stepW,223,"4  Verify results","Repeat diagnosis to check current health",GuiPage::Reports);
-        c.text(38,294,fitText(c,"Online research and provider comparison run after consent; no repair authority.",width-76),c.muted);
-        c.text(38,318,fitText(c,"Online AI uses fixed diagnostic categories; public research stays separate. No raw logs uploaded.",width-76),c.muted);
-        button(c,38,344,stepW,"Save report",false,!ui.busy()&&ui.aiRequest.empty());button(c,46+stepW,344,stepW,"Backup & recovery",false,!ui.busy());
-        c.text(38,402,"Evidence and results",c.ink,true);
-        const auto rows=reportRows(c,ui.report,width-76);const auto n=static_cast<std::size_t>(aiReportRows(height));const auto pages=lastPage(rows.size(),n)+1;ui.outputPage=std::min(ui.outputPage,pages-1);
-        for(std::size_t i=0;i<n&&ui.outputPage*n+i<rows.size();++i)c.text(38,425+static_cast<int>(i)*15,rows[ui.outputPage*n+i],c.ink);
-        button(c,38,height-116,108,"Previous",false,ui.outputPage>0);button(c,154,height-116,108,"Next",false,ui.outputPage+1<pages);
-        c.text(278,height-96,"Page "+std::to_string(ui.outputPage+1)+" / "+std::to_string(pages),c.muted);
+        step(46+stepW,223,"4  Verify results",width<800?"Recheck current health":"Repeat diagnosis to check current health",GuiPage::Reports);
+        c.text(38,294,fitText(c,"Public web queries send no machine details; optional, persistent consent.",width-76),c.muted);
+        const int checkW=(width-92)/2;button(c,38,304,checkW,ui.adaptiveAiEnabled?"[x] Adaptive AI manager":"[ ] Adaptive AI manager",ui.adaptiveAiEnabled,!ui.busy()&&ui.aiRequest.empty());
+        button(c,46+checkW,304,checkW,ui.autoWebResearch?"[x] Automatic web research":"[ ] Automatic web research",ui.autoWebResearch,!ui.busy()&&ui.aiRequest.empty());
+        const int actionW=(width-108)/4;const bool ready=!ui.busy()&&ui.aiRequest.empty()&&!ui.report.empty();
+        button(c,38,344,actionW,"Copy report",false,ready);button(c,46+actionW,344,actionW,"Copy AI log",false,ready&&ui.report.find("AI PROVIDER LOG (")!=std::string::npos);button(c,54+2*actionW,344,actionW,"Save report",false,ready);button(c,62+3*actionW,344,actionW,ui.aiLabAuto?"Stop AI lab":"Start AI lab",ui.aiLabAuto,ui.adaptiveAiEnabled&&!ui.busy()&&ui.aiRequest.empty());
+        }
+        c.panel(24,dl.top(),width-48,height-dl.top()-85);c.text(38,dl.top()+23,fitText(c,width<800?"Evidence":"Evidence and results",dl.search().x-50,true),c.ink,true);
+        const auto search=dl.search();fieldFrame(c,search,ui.reportSearchEditing);const auto shown=ui.reportSearch.empty()?"Find text":ui.reportSearch;
+        if(!ui.reportSearchEditing||!c.editorText(search.x+8,search.y+20,search.w-16,ui.reportSearch,ui.reportEditor))c.text(search.x+8,search.y+20,fitText(c,shown,search.w-16),ui.reportSearch.empty()?c.muted:c.ink);
+        c.registerButton(search.x,search.y,search.w,search.h,!c.blocked,"Find report text");
+        const auto next=dl.find();button(c,next.x,next.y,next.w,"Find next",false,!ui.reportSearch.empty()&&!ui.report.empty());
+        const auto toggle=dl.toggle();button(c,toggle.x,toggle.y,toggle.w,ui.reportFocus?"Show actions":"Expand report");
+        c.drawLine(38,dl.top()+41,width-38,dl.top()+41,c.line);
+        const auto rows=reportRows(c,ui.report,width-76);const auto n=static_cast<std::size_t>(aiReportRows(height,ui.reportFocus));const auto pages=lastPage(rows.size(),n)+1;ui.outputPage=std::min(ui.outputPage,pages-1);
+        for(std::size_t i=0;i<n&&ui.outputPage*n+i<rows.size();++i){const auto& row=rows[ui.outputPage*n+i];const auto y=dl.line()+static_cast<int>(i)*19;const auto tone=reportTone(row);if(tone!=ReportTone::Normal)c.rounded(32,y-14,width-64,18,tone==ReportTone::Critical?c.selected:c.soft,3);if(reportMatches(row,ui.reportSearch))c.rounded(32,y-14,width-64,18,c.focusFill,3);c.text(38,y,fitText(c,row,width-76),tone==ReportTone::Critical?c.danger:tone==ReportTone::Warning?c.warning:tone==ReportTone::Heading?c.blue:c.ink);}
+        const auto prev=dl.previous(),nxt=dl.next();button(c,prev.x,prev.y,prev.w,"Previous",false,ui.outputPage>0);button(c,nxt.x,nxt.y,nxt.w,"Next",false,ui.outputPage+1<pages);
+        c.text(278,height-100,"Page "+std::to_string(ui.outputPage+1)+" / "+std::to_string(pages),c.muted);
+        const auto pdf=dl.pdf();button(c,pdf.x,pdf.y,pdf.w,"Export PDF",false,pdfReportAvailable()&&!ui.busy()&&ui.aiRequest.empty()&&!ui.report.empty());
     }else if(ui.hubPage){
-        c.panel(24,153,width-48,390);button(c,38,154,188,ui.themeRestore?"Restore GTK theme":"GTK theme trial",false,!ui.busy());
+        c.panel(24,153,width-48,282);button(c,38,154,188,ui.themeRestore?"Restore GTK theme":"GTK theme trial",false,!ui.busy());
         if(width>=680)button(c,234,154,std::min(180,width-580),"Repair pass",false,!ui.busy()&&!ui.desktop.repairPassActive());
         button(c,width-338,154,110,(ui.aiRequest.empty()||ui.report!=ui.aiEvidence)?"AI + web research":"Review & analyze",false,!ui.busy());
         button(c,width-220,154,182,ui.autoUpdates?"Auto-check: On":"Auto-check: Off",false);
@@ -597,91 +666,114 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
         const std::array<std::string,4> labels{{width<800?"Health report":"Refresh health report",width<800?"Save report":"Save to current folder","Boot timing","SMART report"}};for(int i=0;i<4;++i){const auto r=reports.button(i);button(c,r.x,r.y,r.w,labels[i],i==1,!ui.busy());}
         button(c,38,380,148,"Learning history");button(c,194,380,148,"Check updates",false,!ui.updateChecking.valid());button(c,350,380,148,"Review update",false,ui.updateCandidate.newer&&!ui.updateChecking.valid());button(c,506,380,96,"Lock admin",false,ui.job.adminStatus().find("session")!=std::string::npos);if(width>=810)button(c,610,380,162,"Graphics repair",false,!ui.busy()&&!ui.desktop.repairPassActive());if(width>=970)button(c,780,380,162,"Repair catalog",false,!ui.busy());
         c.text(38,425,fitText(c,ui.updateStatus+" | Ctrl+R: repair catalog",width-76),c.muted);
-        const auto rows=reportRows(c,ui.report,width-76);const auto pages=std::max<std::size_t>(1,(rows.size()+5)/6);ui.outputPage=std::min(ui.outputPage,pages-1);
-        for(std::size_t i=0;i<6&&ui.outputPage*6+i<rows.size();++i)c.text(38,443+static_cast<int>(i)*15,rows[ui.outputPage*6+i],c.ink);
-        c.text(38,535,"Report page "+std::to_string(ui.outputPage+1)+" / "+std::to_string(pages),c.muted);c.text(width-200,535,"PgUp / PgDn: report",c.muted);
+        c.panel(24,443,width-48,height-527);c.text(38,466,"Report",c.ink,true);const auto pdf=ReportToolbar{width}.pdf();button(c,pdf.x,pdf.y,pdf.w,"Export PDF",false,pdfReportAvailable()&&!ui.busy()&&ui.aiRequest.empty()&&!ui.report.empty());
+        const auto rows=reportRows(c,ui.report,width-76);const auto nr=static_cast<std::size_t>(desktopReportRows(height));const auto pages=lastPage(rows.size(),nr)+1;ui.outputPage=std::min(ui.outputPage,pages-1);
+        for(std::size_t i=0;i<nr&&ui.outputPage*nr+i<rows.size();++i)c.text(38,489+static_cast<int>(i)*19,rows[ui.outputPage*nr+i],c.ink);
+        c.text(width-250,466,"Page "+std::to_string(ui.outputPage+1)+" / "+std::to_string(pages)+" | PgUp/PgDn",c.muted);
     }else if(ui.backupPage){
         c.panel(24,153,width-48,390);c.text(38,178,"Backup and restore protection",c.ink,true);
         c.text(38,202,fitText(c,"Critical package changes require app backup + fresh system restore point.",width-76),c.muted);
         c.text(38,224,fitText(c,"File copy: 64 MiB. User tree: regular files. Offline OS tree backup/rollback: root-only rescue CLI.",width-76),c.muted);c.text(38,535,fitText(c,"Experimental: verify backup and offline target before recovery.",width-76),c.dark?c.color("#ff9baf"):c.accent);
-        auto field=[&](int y,const char* title,const std::string& value,int i){c.text(38,y,title,c.ink);c.rect(38,y+10,width-76,31,ui.backupEditing&&ui.backupField==i?c.line:c.background);if(ui.backupEditing&&ui.backupField==i){if(!c.editorText(46,y+30,width-92,value,ui.backupEditor()))c.text(46,y+30,editPreview(c,value,ui.backupEditor(),width-92),c.ink);}else c.text(46,y+30,fitText(c,ui.pending==6?escapedPath(value):value,width-92),c.ink);c.registerButton(38,y+10,width-76,31,!c.blocked,title);};
+        auto field=[&](int y,const char* title,const std::string& value,int i){c.text(38,y,title,c.ink);fieldFrame(c,{38,y+10,width-76,31},ui.backupEditing&&ui.backupField==i);if(ui.backupEditing&&ui.backupField==i){if(!c.editorText(46,y+30,width-92,value,ui.backupEditor()))c.text(46,y+30,editPreview(c,value,ui.backupEditor(),width-92),c.ink);}else c.text(46,y+30,fitText(c,ui.pending==6?escapedPath(value):value,width-92),c.ink);c.registerButton(38,y+10,width-76,31,!c.blocked,title);};
         field(252,"Source absolute path",ui.backupSource,0);field(322,"New destination absolute path",ui.backupDestination,1);
         button(c,38,380,180,"Review copy",true);button(c,230,380,150,"Clear paths");
-        button(c,38,418,180,"Backup tree");button(c,230,418,150,"Restore tree");button(c,390,418,150,"Disk image tools");
-        button(c,38,456,180,"Back up app state");button(c,230,456,150,"OS restore point");
-        button(c,38,494,180,"Open OS restore",false,desktopAvailable(9));
-        button(c,230,494,150,"Restore appearance");button(c,390,494,150,"Restore UI scale");
-        if(!ui.backupDigest.empty())c.text(38,541,"SHA-256: "+ui.backupDigest,c.green);
+        constexpr const char* labels[]{"Backup tree","Restore tree","Disk image tools","Back up app state","OS restore point","Cloud backup","Open OS restore","Restore appearance","Restore UI scale"};
+        const BackupGrid grid{width};for(int i=0;i<9;++i){const auto r=grid.button(i);button(c,r.x,r.y,r.w,labels[i],false,i==6?desktopAvailable(9):!ui.busy());}
+        if(height>=760){c.panel(24,554,width-48,96);c.text(38,578,"Recovery safeguards",c.ink,true);c.text(38,604,fitText(c,"Verify backups independently; use separate healthy storage before recovery.",width-76),c.muted);}
+        if(!ui.backupDigest.empty())c.text(38,height>=760?630:541,fitText(c,"SHA-256: "+ui.backupDigest,width-76),c.green);
     }else if(ui.scanPage){
-        c.panel(24,153,width-48,390);c.text(38,176,"Read-only storage analysis",c.ink,true);
+        c.panel(24,153,width-48,height-238);c.text(38,176,"Read-only storage analysis",c.ink,true);
         button(c,38,188,160,"Scan home",true);button(c,208,188,160,"Back to storage");button(c,378,188,198,"Protected root scan");
         c.text(38,240,"Local report; hardlinks counted once, other mounts excluded.",c.muted);
-        for(std::size_t i=0;i<15&&ui.outputPage*15+i<ui.scanRows.size();++i)c.text(38,260+static_cast<int>(i)*16,fitText(c,ui.scanRows[ui.outputPage*15+i],width-76),c.ink);
-        button(c,38,508,100,"Previous");button(c,150,508,100,"Next");
+        const auto n=static_cast<std::size_t>(homeScanRows(height));const auto last=lastPage(ui.scanRows.size(),n);ui.outputPage=std::min(ui.outputPage,last);
+        for(std::size_t i=0;i<n&&ui.outputPage*n+i<ui.scanRows.size();++i){const int y=260+static_cast<int>(i)*19;if(i%2)c.rect(32,y-15,width-64,19,c.soft);c.text(38,y,fitText(c,ui.scanRows[ui.outputPage*n+i],width-76),c.ink);}
+        button(c,38,height-116,100,"Previous",false,ui.outputPage>0);button(c,150,height-116,100,"Next",false,ui.outputPage<last);c.text(262,height-96,"Page "+std::to_string(ui.outputPage+1)+" / "+std::to_string(last+1),c.muted);
     }else if(ui.storagePage){
         c.panel(24,153,width-48,390);c.text(38,176,"Offline ext filesystem recovery",c.ink,true);
         const int mw=(width-100)/3;
         button(c,38,188,mw,"Refresh devices");button(c,46+mw,188,mw,"Check selected",false,ui.offlineSelected.has_value());button(c,54+2*mw,188,mw,"In-place repair held",false,false);
         c.text(38,239,"Only unmounted ext2/3/4 with unique UUID and device identity.",c.muted);
-        for(std::size_t i=0;i<5&&ui.page*5+i<ui.offlineList.size();++i){const auto& v=ui.offlineList[ui.page*5+i];int y=250+static_cast<int>(i)*25;if(ui.offlineSelected&&*ui.offlineSelected==v)c.rounded(32,y,width-64,25,c.selected,4);c.text(38,y+16,fitText(c,v.path+" | "+v.type+" | "+v.size+" | "+v.majorMinor,width-76),c.ink);c.registerButton(32,y,width-64,25,!c.blocked,"Volume "+v.majorMinor+" "+v.path);}
-        button(c,38,385,100,"Previous");button(c,150,385,100,"Next");c.text(262,404,"Page "+std::to_string(ui.page+1),c.muted);button(c,350,385,176,"Storage preflight");
+        if(ui.offlineList.empty())c.text(38,270,fitText(c,"No eligible offline volumes in current inventory.",width-76),c.muted);
+        for(std::size_t i=0;i<5&&ui.page*5+i<ui.offlineList.size();++i){const auto& v=ui.offlineList[ui.page*5+i];int y=250+static_cast<int>(i)*25;if(i%2)c.rect(32,y,width-64,25,c.soft);if(ui.offlineSelected&&*ui.offlineSelected==v)c.rounded(32,y,width-64,25,c.selected,4);c.text(38,y+16,fitText(c,v.path+" | "+v.type+" | "+v.size+" B | "+v.majorMinor,width-76),c.ink);c.registerButton(32,y,width-64,25,!c.blocked,"Volume "+v.majorMinor+" "+v.path);}
+        button(c,38,385,100,"Previous",false,ui.page>0);button(c,150,385,100,"Next",false,ui.page<lastPage(ui.offlineList.size(),5));c.text(262,404,"Page "+std::to_string(ui.page+1),c.muted);button(c,350,385,176,"Storage preflight");
         if(ui.offlineSelected)c.text(38,433,"UUID: "+ui.offlineSelected->uuid,c.ink);
         c.text(38,454,"In-place repair disabled: use a verified offline image copy.",c.accent);
         c.text(38,473,fitText(c,"Loop images: offline verified copy only; see Storage preflight.",width-76),c.muted);
         button(c,width-370,508,155,"Scan home storage");button(c,width-205,508,161,"Review failed cache");
         c.text(38,493,fitText(c,ui.offlineChecked?"Inconsistency reported. Review offline image-copy recovery.":"Read-only checking remains available.",width-76),c.muted);
     }else if(ui.advancedPage){
-        c.panel(24,153,width-48,390);c.text(38,176,"Network, power and diagnostic evidence",c.ink,true);
+        c.panel(24,153,width-48,278);c.text(38,176,"Network, power and diagnostic evidence",c.ink,true);
         const int mw=(width-100)/3;
         const char* labels[]={"Network addresses","Routing table","Listening sockets","Wi-Fi status","Enable Wi-Fi","Disable Wi-Fi","Power profile","Balanced profile","Power saver","Performance profile","System errors","Analyze journal","Firewall status","Scheduled timers","Storage / recovery"};
         for(int i=0;i<15;++i)button(c,38+(i%3)*(mw+8),188+(i/3)*37,mw,labels[i]);
         c.text(38,385,"Wi-Fi and power changes require confirmation; system policy applies.",c.muted);
         c.text(38,402,"Logs and addresses remain local. Missing utilities are reported.",c.muted);
         c.text(38,419,"Firewall inspection only; no automatic security policy changes.",c.muted);
-        c.text(38,442,"Last command output (bounded; PgUp/PgDn): "+std::to_string(ui.outputPage+1),c.ink,true);
-        for(std::size_t i=0;i<5&&ui.outputPage*5+i<ui.output.size();++i)c.text(38,460+static_cast<int>(i)*14,fitText(c,ui.output[ui.outputPage*5+i],width-76),c.muted);
+        c.panel(24,443,width-48,height-527);c.text(38,466,"Operation output",c.ink,true);
+        const auto lines=commandDisplayRows(c,ui.output,width-76);const auto nr=static_cast<std::size_t>(networkOutputRows(height));const auto last=lastPage(lines.size(),nr);ui.outputPage=std::min(ui.outputPage,last);
+        c.text(width-180,466,"Page "+std::to_string(ui.outputPage+1)+" / "+std::to_string(last+1),c.muted);
+        for(std::size_t i=0;i<nr&&ui.outputPage*nr+i<lines.size();++i)c.text(38,489+static_cast<int>(i)*19,lines[ui.outputPage*nr+i],c.ink);
     }else if(ui.toolsPage){
-        c.panel(24,153,width-48,height-229);c.text(38,176,"Routine repair and optimization",c.ink,true);
+        c.panel(24,153,width-48,ToolGrid{width,ui.toolGroup}.end()-153);c.text(38,176,"Routine repair and optimization",c.ink,true);
         const auto now=std::chrono::steady_clock::now();
         const bool trimReady=ui.trimPreview&&now<=ui.trimExpires,upgradeReady=ui.packagePreview==1&&now<=ui.packageExpires,repairReady=ui.packagePreview==2&&now<=ui.packageExpires;
-        const char* labels[]={"Check dependencies","Configure pending","Preview upgrades","Disk inventory","Preview root TRIM",trimReady?"Apply root TRIM":"TRIM root filesystem...","Failed system services","Enable zswap","Disable zswap","Reclaim own RAM","Refresh evidence",upgradeReady?"Apply upgrades":"Upgrade packages...","Preview repair",repairReady?"Apply repair":"Repair packages...","Network / power","XFCE compositor status","Enable compositor","Disable compositor","TRIM timer status","Enable weekly TRIM","Disable weekly TRIM"};
-        const char* desc[]={"Audit APT consistency","Finish incomplete installs","Simulate before upgrading","Structured disk information","Dry-run discard check","Review SSD maintenance","Inspect failed units","Runtime compression","Stop new compression","Release SysPulse free heap","Refresh health and swap","Review exact package plan","Simulate dependency repair","Review broken dependencies","Open power and network","Inspect desktop setting","Restore desktop effects","Reduce desktop effects","Inspect scheduled maintenance","Use distribution timer","Stop scheduled discard"};
-        const ToolGrid grid{width,ui.toolGroup};const char* groups[]={"Packages & repair","Storage & TRIM","Performance & desktop"};
-        for(int i=0;i<3;++i){const auto r=grid.tab(i);button(c,r.x,r.y,r.w,groups[i],i==ui.toolGroup);}
+        const char* labels[]={"Check dependencies","Configure pending","Preview upgrades","Disk inventory","Preview root TRIM",trimReady?"Apply root TRIM":"TRIM root filesystem...","Failed system services","Enable zswap","Disable zswap","Reclaim own RAM","Refresh evidence",upgradeReady?"Apply upgrades":"Upgrade packages...","Preview repair",repairReady?"Apply repair":"Repair packages...","Network / power","XFCE compositor status","Enable compositor","Disable compositor","TRIM timer status","Enable weekly TRIM","Disable weekly TRIM","Technology inventory","Performance evidence","Storage evidence","Security evidence","Cleanup evidence","Technology manager","Native file evidence","Run Lynis audit","Add/remove programs","Software manager","Application inventory","Unused dependencies","Review a package","SysPulse leftovers","Application cache cleaner"};
+        const char* desc[]={"Audit APT consistency","Finish incomplete installs","Simulate before upgrading","Structured disk information","Dry-run discard check","Review SSD maintenance","Inspect failed units","Runtime compression","Stop new compression","Release SysPulse free heap","Refresh health and swap","Review exact package plan","Simulate dependency repair","Review broken dependencies","Open power and network","Inspect desktop setting","Restore desktop effects","Reduce desktop effects","Inspect scheduled maintenance","Use distribution timer","Stop scheduled discard","Open-source tool readiness","Sysstat, sensors, swap","UDisks, NVMe, mounts","Firmware and services","Read-only cleanup review","Individual plans and fixtures","Hashes, duplicates, recovery maps","Restricted local security audit","Synaptic: install, remove, purge","Mint software and Flatpak","Installed and residual packages","APT simulation and cache review","Exact files and purge plan","Retained personal and recovery data","Open BleachBit as ordinary user"};
+        const ToolGrid grid{width,ui.toolGroup};const char* groups[]={"Packages","Storage & TRIM","Performance",width<800?"Open source":"Open-source tools","Applications"};
+        for(int i=0;i<5;++i){const auto r=grid.tab(i);button(c,r.x,r.y,r.w,groups[i],i==ui.toolGroup);}
         for(int i=0;i<grid.count();++i){const auto k=toolGroups[ui.toolGroup][i];tile(c,grid.tile(i),labels[k],desc[k],actionIcon(labels[k]),(k==5&&trimReady)||(k==11&&upgradeReady)||(k==13&&repairReady));}
-        const int top=grid.end()+3;c.text(38,top+13,std::string("Runtime zswap: ")+(ui.compression.state==ZswapState::Enabled?"enabled":ui.compression.state==ZswapState::Disabled?"disabled":"unknown"),c.muted);
+        const int top=grid.end()+3;c.panel(24,top,width-48,height-top-76);c.text(38,top+13,std::string("Runtime zswap: ")+(ui.compression.state==ZswapState::Enabled?"enabled":ui.compression.state==ZswapState::Disabled?"disabled":"unknown"),c.muted);
         c.drawLine(38,top+20,width-38,top+20,c.line);c.text(38,top+38,"Operation output",c.ink,true);if(ui.output.empty())c.text(38,top+56,"Select a tool above. Reviewed actions open a confirmation before execution.",c.muted);
         c.text(width-200,top+38,"Page "+std::to_string(ui.outputPage+1)+" / wheel or PgDn",c.muted);
         const int rows=toolOutputRows(width,height,ui.toolGroup);
         // Output pagination adapts to available vertical space.
-        for(int i=0;i<rows&&ui.outputPage*rows+static_cast<std::size_t>(i)<ui.output.size();++i)c.text(38,top+56+i*15,fitText(c,ui.output[ui.outputPage*rows+i],width-76),c.ink);
+        for(int i=0;i<rows&&ui.outputPage*rows+static_cast<std::size_t>(i)<ui.output.size();++i)c.text(38,top+56+i*19,fitText(c,ui.output[ui.outputPage*rows+i],width-76),c.ink);
     }else if(ui.maintenancePage){
-        c.panel(24,153,width-48,390);c.text(38,176,fitText(c,ui.systemServices?"Package maintenance / system services":"Package maintenance / user services",width-220),c.ink,true);button(c,width-162,153,124,ui.failedServicesOnly?"Show all":"Failed only",ui.failedServicesOnly,!ui.busy());
+        const MaintenanceLayout ml{width,height};const auto t=ml.services(),o=ml.output();
+        c.panel(24,153,width-48,105);c.text(38,176,"Package maintenance",c.ink,true);
         const int mw=(width-100)/3;
         button(c,38,188,mw,"Package audit");button(c,46+mw,188,mw,"Preview autoclean");button(c,54+2*mw,188,mw,"Refresh APT lists");
-        const bool serviceReady=ui.serviceListFresh&&ui.selectedService&&std::chrono::steady_clock::now()<=ui.serviceExpires;button(c,38,225,mw,ui.cleanPreview&&std::chrono::steady_clock::now()<=ui.previewExpires?"Apply cache cleanup":"Clean obsolete cache...",ui.cleanPreview&&std::chrono::steady_clock::now()<=ui.previewExpires);button(c,46+mw,225,mw,ui.systemServices?"Start system service":"Start user service",false,serviceReady);button(c,54+2*mw,225,mw,ui.systemServices?"Stop system service":"Stop user service",false,serviceReady);
-        c.text(38,274,fitText(c,ui.systemServices?"System services: admin required":"User services: reviewed actions",width-76),c.muted);
-        for(std::size_t i=0;i<5&&ui.page*5+i<ui.services.size();++i){const auto& v=ui.services[ui.page*5+i];int y=282+static_cast<int>(i)*22;if(ui.selectedService&&ui.selectedService->name==v.name)c.rounded(32,y,width-64,22,c.selected,4);c.text(38,y+15,fitText(c,v.name,width-210),c.ink);c.text(width-150,y+15,fitText(c,v.state,112),v.state=="failed"?c.accent:c.muted);c.registerButton(32,y,width-64,22,!c.blocked,"Service "+v.name);}
-        button(c,38,395,100,"Previous");button(c,150,395,100,"Next");button(c,262,395,128,ui.systemServices?"User services":"System services");button(c,402,395,112,"Restart service",false,serviceReady);button(c,524,395,100,"Evidence",false,serviceReady);
-        c.text(38,442,"Last command output (bounded; PgUp/PgDn): "+std::to_string(ui.outputPage+1),c.ink,true);
-        for(std::size_t i=0;i<5&&ui.outputPage*5+i<ui.output.size();++i)c.text(38,460+static_cast<int>(i)*14,fitText(c,ui.output[ui.outputPage*5+i],width-76),c.muted);
-        if(height>=700){c.panel(24,555,width-48,height-635);c.text(38,580,"Selected service",c.ink,true);if(ui.selectedService){c.text(38,604,fitText(c,ui.selectedService->name+"  |  "+ui.selectedService->state,width-76),c.ink);if(height>=730)c.text(38,627,ui.systemServices?"System scope: desktop authorization is required.":"User session scope: reviewed start, stop and restart.",c.muted);}else c.text(38,604,"Select a current service to inspect and review its actions.",c.muted);}
+        const bool serviceReady=ui.serviceListFresh&&ui.selectedService&&std::chrono::steady_clock::now()<=ui.serviceExpires;
+        button(c,38,225,mw,ui.cleanPreview&&std::chrono::steady_clock::now()<=ui.previewExpires?"Apply cache cleanup":"Clean obsolete cache...",ui.cleanPreview&&std::chrono::steady_clock::now()<=ui.previewExpires);button(c,46+mw,225,mw,ui.systemServices?"Start system service":"Start user service",false,serviceReady);button(c,54+2*mw,225,mw,ui.systemServices?"Stop system service":"Stop user service",false,serviceReady);
+        button(c,width-162,153,124,ui.failedServicesOnly?"Show all":"Failed only",ui.failedServicesOnly,!ui.busy());
+        c.panel(t.x,t.y,t.w,t.h);c.text(t.x+14,t.y+22,fitText(c,ui.systemServices?"System services":"User services",t.w-160,true),c.ink,true);
+        c.text(t.x+t.w-140,t.y+22,std::to_string(ui.services.size())+" units",c.muted);
+        const int stateX=t.x+t.w-118; c.rounded(t.x+10,t.y+28,t.w-20,17,c.soft,4);c.text(t.x+14,t.y+41,"SERVICE",c.muted);c.text(stateX,t.y+41,"STATE",c.muted);
+        const auto n=static_cast<std::size_t>(ml.rows());ui.page=std::min(ui.page,lastPage(ui.services.size(),n));if(ui.services.empty())c.text(t.x+15,t.y+64,fitText(c,"No services returned. Refresh to check availability.",t.w-30),c.muted);
+        for(std::size_t i=0;i<n&&ui.page*n+i<ui.services.size();++i){const auto& v=ui.services[ui.page*n+i];const auto r=ml.row(static_cast<int>(i));const bool selected=ui.selectedService&&ui.selectedService->name==v.name;
+            if(selected||c.hot(r.x,r.y,r.w,r.h)||i%2)c.rounded(r.x,r.y,r.w,r.h,selected?c.selected:c.hot(r.x,r.y,r.w,r.h)?c.hover:c.soft,5);
+            c.text(r.x+5,r.y+19,fitText(c,v.name,stateX-r.x-15),c.ink);const auto tone=v.state=="failed"?c.danger:v.state=="active"?c.green:c.muted;c.rounded(stateX,r.y+10,8,8,tone,4);c.text(stateX+14,r.y+19,fitText(c,v.state,86),tone);c.registerButton(r.x,r.y,r.w,r.h,!c.blocked,"Service "+v.name);}
+        const auto summary=ui.selectedService?"Selected: "+ui.selectedService->name:"Select a unit to inspect or review actions";
+        c.text(t.x+14,t.y+t.h-45,fitText(c,summary,t.w-28),c.muted);
+        const std::string labels[]={"Previous","Next",ui.systemServices?"User scope":"System scope","Restart","Evidence"};
+        for(int i=0;i<5;++i){const auto r=ml.action(i);button(c,r.x,r.y,r.w,labels[i],false,i==0?ui.page>0:i==1?ui.page<lastPage(ui.services.size(),n):i>=3?serviceReady:true);}
+        c.panel(o.x,o.y,o.w,o.h);c.text(o.x+14,o.y+22,"Operation output",c.ink,true);
+        const auto lines=commandDisplayRows(c,ui.output,o.w-28);const auto nr=static_cast<std::size_t>(ml.outputRows());const auto last=lastPage(lines.size(),nr);ui.outputPage=std::min(ui.outputPage,last);
+        c.text(o.x+o.w-120,o.y+22,"Page "+std::to_string(ui.outputPage+1)+" / "+std::to_string(last+1),c.muted);
+        c.drawLine(o.x+14,o.y+30,o.x+o.w-14,o.y+30,c.line);
+        if(lines.empty())c.text(o.x+14,o.y+48,fitText(c,"No output yet. Select a maintenance action.",o.w-28),c.muted);
+        for(std::size_t i=0;i<nr&&ui.outputPage*nr+i<lines.size();++i)c.text(o.x+14,o.y+48+static_cast<int>(i)*19,lines[ui.outputPage*nr+i],c.ink);
+        for(int i=0;i<3;++i){const auto r=ml.consoleAction(i);button(c,r.x,r.y,r.w,i==0?"Output back":i==1?"Output next":"Copy output",false,i==0?ui.outputPage>0:i==1?ui.outputPage<last:!lines.empty());}
     }else if(ui.startupPage){
-        c.panel(24,153,width-48,360);c.text(38,176,"User startup files / reversible local toggle",c.ink,true);
-        c.text(38,196,"Package database: "+(ui.packages.complete?std::to_string(ui.packages.installed)+" installed / "+std::to_string(ui.packages.incomplete)+" incomplete":"unavailable"),c.muted);
-        for(std::size_t i=0;i<10&&ui.page*10+i<ui.startupList.entries.size();++i){const auto& row=ui.startupList.entries[ui.page*10+i];int y=208+static_cast<int>(i)*22;if(ui.startupSelected&&ui.startupSelected->name==row.name)c.rounded(30,y,width-60,22,c.selected,4);c.text(38,y+15,fitText(c,row.name,248),c.ink);c.text(300,y+15,row.disabled?"Moved aside":"Present",c.muted);c.registerButton(30,y,width-60,22,!c.blocked,"Startup "+row.name);}
-        button(c,40,437,100,"Previous",false,ui.page>0);button(c,150,437,100,"Next",false,ui.page<lastPage(ui.startupList.entries.size(),10));c.text(270,456,"Page "+std::to_string(ui.page+1),c.muted);
-        c.text(38,486,"Select a file, then Review toggle. System entries unchanged.",c.muted);
+        const WorkspaceTable list{height,232};const auto n=static_cast<std::size_t>(list.rows());ui.page=std::min(ui.page,lastPage(ui.startupList.entries.size(),n));
+        c.panel(24,153,width-48,height-237);c.text(38,176,"Startup applications",c.ink,true);
+        c.text(38,196,fitText(c,"Package database: "+(ui.packages.complete?std::to_string(ui.packages.installed)+" installed / "+std::to_string(ui.packages.incomplete)+" incomplete":"unavailable"),width-76),c.muted);
+        c.rounded(30,204,width-60,26,c.soft,4);c.text(38,222,"APPLICATION",c.muted);c.text(width-180,222,"STATE",c.muted);
+        if(ui.startupList.entries.empty())c.text(38,251,"No user startup files available.",c.muted);
+        for(std::size_t i=0;i<n&&ui.page*n+i<ui.startupList.entries.size();++i){const auto& row=ui.startupList.entries[ui.page*n+i];const int y=list.top+static_cast<int>(i)*list.rowHeight;const bool selected=ui.startupSelected&&ui.startupSelected->name==row.name;if(selected||c.hot(30,y,width-60,list.rowHeight)||i%2)c.rounded(30,y,width-60,list.rowHeight,selected?c.selected:c.hot(30,y,width-60,list.rowHeight)?c.hover:c.soft,4);c.text(38,y+19,fitText(c,row.name,width-240),c.ink);c.text(width-180,y+19,row.disabled?"Moved aside":"Present",row.disabled?c.muted:c.green);c.registerButton(30,y,width-60,list.rowHeight,!c.blocked,"Startup "+row.name);}
+        button(c,40,list.footer(),100,"Previous",false,ui.page>0);button(c,150,list.footer(),100,"Next",false,ui.page<lastPage(ui.startupList.entries.size(),n));c.text(270,list.footer()+20,fitText(c,"Page "+std::to_string(ui.page+1)+" / "+std::to_string(lastPage(ui.startupList.entries.size(),n)+1)+" | "+std::to_string(ui.startupList.entries.size())+" entries",width-310),c.muted);
+        c.drawLine(38,list.footer()+37,width-38,list.footer()+37,c.line);c.text(38,list.footer()+57,fitText(c,ui.startupSelected?"Selected: "+ui.startupSelected->name+" | Review toggle to change":"Select a file, then Review toggle. System entries unchanged.",width-76),c.muted);
     }else if(ui.tasks){
-        c.panel(24,153,width-48,390);
-        const char* sorts[]={"PID","CPU","Memory","Name","Tree"};button(c,38,164,122,std::string("Sort: ")+sorts[static_cast<unsigned>(ui.taskSort)]);button(c,170,164,100,"Search",ui.taskSearch);if(ui.taskSearch){if(!c.editorText(280,183,width-407,ui.taskQuery,ui.taskEditor))c.text(280,183,editPreview(c,ui.taskQuery,ui.taskEditor,width-407),c.ink);}else c.text(280,183,fitText(c,ui.taskQuery.empty()?"All processes":ui.taskQuery,width-407),c.ink);button(c,width-112,164,74,"Clear",false,!ui.taskQuery.empty());
+        const WorkspaceTable list{height,226};const auto n=static_cast<std::size_t>(list.rows());const auto cursor=reconcileTaskCursor(ui.taskRows,ui.selected,ui.page,n);ui.page=cursor.page;ui.selected=cursor.selection;
+        c.panel(24,153,width-48,height-237);
+        const char* sorts[]={"PID","CPU","Memory","Name","Tree"};button(c,38,164,122,std::string("Sort: ")+sorts[static_cast<unsigned>(ui.taskSort)]);button(c,170,164,100,"Search",ui.taskSearch);fieldFrame(c,{276,164,width-398,30},ui.taskSearch);if(ui.taskSearch){if(!c.editorText(284,183,width-414,ui.taskQuery,ui.taskEditor))c.text(284,183,editPreview(c,ui.taskQuery,ui.taskEditor,width-414),c.ink);}else c.text(284,183,fitText(c,ui.taskQuery.empty()?"All processes":ui.taskQuery,width-414),ui.taskQuery.empty()?c.muted:c.ink);button(c,width-112,164,74,"Clear",false,!ui.taskQuery.empty());
         const TaskColumns tc{width};const int processWidth=tc.processWidth(),stateX=tc.stateX(),parentX=tc.parentX(),cpuX=tc.cpuX(),rssX=tc.rssX();
-        c.rounded(30,199,width-60,25,c.soft,4);for(auto sort:{TaskSort::Pid,TaskSort::Name,TaskSort::Cpu,TaskSort::Memory}){const auto h=tc.header(sort);const bool current=sort==ui.taskSort,over=c.hot(h.x,h.y,h.w,h.h);const char* label=sort==TaskSort::Pid?"PID":sort==TaskSort::Name?"PROCESS":sort==TaskSort::Cpu?"CPU %*":"RSS MiB";if(current||over)c.rounded(h.x,h.y,h.w,h.h,current?c.selected:c.hover,4);c.text(h.x+4,h.y+18,fitText(c,std::string(label)+(current?(sort==TaskSort::Cpu||sort==TaskSort::Memory?" v":" ^"):""),h.w-8),current?c.accent:c.muted);if(over)c.hoverLabel=std::string("Sort processes by ")+label;c.registerButton(h.x,h.y,h.w,h.h,!c.blocked,std::string("Sort processes by ")+label);}c.text(stateX,217,"STATE",c.muted);if(tc.showParent())c.text(parentX,217,"PARENT",c.muted);
-        for(std::size_t i=0;i<10&&ui.page*10+i<ui.taskRows.size();++i){const auto& entry=ui.taskRows[ui.page*10+i];const auto& row=entry.process;int y=226+static_cast<int>(i)*22;if(i%2)c.rect(30,y,width-60,22,c.soft);if(c.hot(30,y,width-60,22))c.rounded(30,y,width-60,22,c.hover,4);if(ui.selected&&ui.selected->pid==row.pid&&ui.selected->startTicks==row.startTicks)c.rounded(30,y,width-60,22,c.selected,4);c.text(38,y+15,std::to_string(row.pid),c.ink);c.text(105,y+15,fitText(c,std::string(std::min(entry.depth,6u)*2,' ')+(entry.depth?"> ":"")+(entry.contextOnly?"[parent] ":"")+displayUtf8(row.name),processWidth-12),entry.contextOnly?c.muted:c.ink);c.text(stateX,y+15,std::string(1,row.state),c.ink);if(tc.showParent())c.text(parentX,y+15,std::to_string(row.parent),c.ink);c.text(cpuX,y+15,fitText(c,percent(entry.cpuPercent),90),c.ink);if(entry.cpuPercent&&std::isfinite(*entry.cpuPercent)&&*entry.cpuPercent>=0){c.rounded(cpuX,y+18,78,2,c.line,1);c.rounded(cpuX,y+18,static_cast<int>(78*std::min(100.,*entry.cpuPercent)/100),2,c.green,1);}char rss[32];if(entry.rssBytes)std::snprintf(rss,sizeof rss,"%.1f",static_cast<double>(*entry.rssBytes)/1048576.0);else std::snprintf(rss,sizeof rss,"unknown");c.text(rssX,y+15,rss,c.ink);if(!entry.contextOnly&&row.startTicks)c.registerButton(30,y,width-60,22,!c.blocked,"PID "+std::to_string(row.pid)+" / "+std::to_string(row.startTicks)+" / "+safeName(row.name));}
-        button(c,40,457,100,"Previous",false,ui.page>0);button(c,150,457,100,"Next",false,ui.page<lastPage(ui.taskRows.size(),10));c.text(270,476,fitText(c,"Page "+std::to_string(ui.page+1)+" | "+std::to_string(ui.taskRows.size())+" rows"+(ui.taskModel.partial?" (partial)":""),width-432),c.muted);button(c,width-152,457,114,ui.taskFrozen?"Resume list":"Pause list",ui.taskFrozen);
-        c.text(38,508,fitText(c,ui.taskFrozen?"Paused snapshot: resume before reviewing a process.":ui.taskSort==TaskSort::Tree?"Tree: [parent] context only. Arrows / PgUp / PgDn select matches.":"*CPU: one logical CPU. Arrows / PgUp / PgDn select rows.",width-76),c.muted);
-        if(height<700&&ui.selected)c.text(38,530,fitText(c,"PID "+std::to_string(ui.selected->pid)+" | "+safeName(ui.selected->name)+" | Parent "+std::to_string(ui.selected->parent)+" | State "+std::string(1,ui.selected->state),width-76),c.ink);
-        if(height>=700){c.panel(24,555,width-48,height-635);c.text(38,580,"Selected process",c.ink,true);if(ui.selected){c.text(38,604,fitText(c,"PID "+std::to_string(ui.selected->pid)+"  |  "+safeName(ui.selected->name)+"  |  Parent "+std::to_string(ui.selected->parent)+"  |  State "+std::string(1,ui.selected->state),width-76),c.ink);if(height>=730)c.text(38,627,"End task requests graceful termination only after identity review.",c.muted);}else c.text(38,604,"Select a process to inspect its identity and review an action.",c.muted);}
+        c.rounded(30,199,width-60,25,c.soft,4);for(auto sort:{TaskSort::Pid,TaskSort::Name,TaskSort::Cpu,TaskSort::Memory}){const auto h=tc.header(sort);const bool current=sort==ui.taskSort,over=c.hot(h.x,h.y,h.w,h.h);const char* label=sort==TaskSort::Pid?"PID":sort==TaskSort::Name?"PROCESS":sort==TaskSort::Cpu?"CPU %*":"RSS MiB";if(current||over)c.rounded(h.x,h.y,h.w,h.h,current?c.selected:c.hover,4);c.text(h.x+4,h.y+18,fitText(c,std::string(label)+(current?(sort==TaskSort::Cpu||sort==TaskSort::Memory?" v":" ^"):""),h.w-8),current?c.danger:c.muted);if(over)c.hoverLabel=std::string("Sort processes by ")+label;c.registerButton(h.x,h.y,h.w,h.h,!c.blocked,std::string("Sort processes by ")+label);}c.text(stateX,217,"STATE",c.muted);if(tc.showParent())c.text(parentX,217,"PARENT",c.muted);
+        for(std::size_t i=0;i<n&&ui.page*n+i<ui.taskRows.size();++i){const auto& entry=ui.taskRows[ui.page*n+i];const auto& row=entry.process;int y=226+static_cast<int>(i)*list.rowHeight;if(i%2)c.rect(30,y,width-60,list.rowHeight,c.soft);if(c.hot(30,y,width-60,list.rowHeight))c.rounded(30,y,width-60,list.rowHeight,c.hover,4);if(ui.selected&&ui.selected->pid==row.pid&&ui.selected->startTicks==row.startTicks)c.rounded(30,y,width-60,list.rowHeight,c.selected,4);c.text(38,y+19,std::to_string(row.pid),c.ink);c.text(105,y+19,fitText(c,std::string(std::min(entry.depth,6u)*2,' ')+(entry.depth?"> ":"")+(entry.contextOnly?"[parent] ":"")+displayUtf8(row.name),processWidth-12),entry.contextOnly?c.muted:c.ink);c.text(stateX,y+19,std::string(1,row.state),c.ink);if(tc.showParent())c.text(parentX,y+19,std::to_string(row.parent),c.ink);c.text(cpuX,y+19,fitText(c,percent(entry.cpuPercent),90),c.ink);if(entry.cpuPercent&&std::isfinite(*entry.cpuPercent)&&*entry.cpuPercent>=0){c.rounded(cpuX,y+23,78,2,c.line,1);c.rounded(cpuX,y+23,static_cast<int>(78*std::min(100.,*entry.cpuPercent)/100),2,c.green,1);}char rss[32];if(entry.rssBytes)std::snprintf(rss,sizeof rss,"%.1f",static_cast<double>(*entry.rssBytes)/1048576.0);else std::snprintf(rss,sizeof rss,"unknown");c.text(rssX,y+19,rss,c.ink);if(!entry.contextOnly&&row.startTicks)c.registerButton(30,y,width-60,list.rowHeight,!c.blocked,"PID "+std::to_string(row.pid)+" / "+std::to_string(row.startTicks)+" / "+safeName(row.name));}
+        button(c,40,list.footer(),100,"Previous",false,ui.page>0);button(c,150,list.footer(),100,"Next",false,ui.page<lastPage(ui.taskRows.size(),n));c.text(270,list.footer()+20,fitText(c,"Page "+std::to_string(ui.page+1)+" / "+std::to_string(lastPage(ui.taskRows.size(),n)+1)+" | "+std::to_string(ui.taskRows.size())+" rows"+(ui.taskModel.partial?" (partial)":""),width-432),c.muted);button(c,width-152,list.footer(),114,ui.samplingPaused?"Resume monitor":ui.taskFrozen?"Resume list":"Pause list",ui.taskFrozen);
+        c.drawLine(38,list.footer()+37,width-38,list.footer()+37,c.line);
+        c.text(38,list.footer()+54,fitText(c,ui.selected?"Selected PID "+std::to_string(ui.selected->pid)+" | "+safeName(ui.selected->name)+" | Parent "+std::to_string(ui.selected->parent):"Select a process to inspect and review an action.",width-76),c.ink);
+        c.text(38,list.footer()+69,fitText(c,ui.taskFrozen?"Paused snapshot: resume before reviewing a process.":"*CPU: one logical CPU. Arrows / PgUp / PgDn select rows.",width-76),c.muted);
     }else{
     const int gap=12,columns=metricColumns(width),cardWidth=(width-48-(columns-1)*gap)/columns;
     const auto* disk=displayDevice(ui,DeviceKind::Disk);const auto* net=displayDevice(ui,DeviceKind::Network);
@@ -721,9 +813,9 @@ void render(Canvas& c,int width,int height,const std::optional<Rates>& rates,con
         c.clearTargets();c.blocked=false;
         const int modalY=height-208;const auto lines=reviewLines(c,ui.message,width-72);
         c.rounded(24,modalY,width-48,200,c.accent,10);c.rounded(26,modalY+2,width-52,196,c.card,9);
-        c.text(36,modalY+29,"Review required",c.accent,true);
+        c.text(36,modalY+29,"Review required",c.danger,true);
         if(!lines.empty()&&lines.size()<=6){for(std::size_t i=0;i<lines.size();++i)c.text(36,modalY+52+static_cast<int>(i)*18,lines[i],c.ink);}
-        else c.text(36,modalY+55,"Review does not fit. Widen the window or cancel.",c.accent);
+        else c.text(36,modalY+55,"Review does not fit. Widen the window or cancel.",c.danger);
         button(c,36,height-39,230,ui.pending==1?"Confirm cache cleanup":ui.pending==3?"Confirm startup toggle":ui.pending==4?(ui.operation==Operation::InstallNativeUpdate?"Confirm native update":"Confirm maintenance"):ui.pending==5?"Confirm filesystem action":ui.pending==6?"Confirm verified copy":ui.pending==7?"Confirm SMART read":ui.pending==8?"Search public trackers":ui.pending==9?"Apply setting trial":ui.pending==10?"Save shared report":ui.pending==11?"Confirm online diagnosis":ui.pending==12?"Symptom resolved":ui.pending==13?"Apply GTK theme":ui.pending==14?"Restore pointer setting":"Confirm SIGTERM",true,!lines.empty()&&lines.size()<=6);
         button(c,280,height-39,110,ui.pending==12?"Not fixed":"Cancel",false,ui.pending!=12||(!lines.empty()&&lines.size()<=6));
         if(ui.pending==12)button(c,402,height-39,170,"Leave unverified");
@@ -798,15 +890,21 @@ int main(int argc,char** argv){
     c.scalePreference=preference;c.applyTheme();
     Pixmap buffer=0;int bufferWidth=0,bufferHeight=0;
     XMapWindow(d,w);XSync(d,False);
-    auto previous=captureSample();auto health=collectHealth();auto inventory=inspect(256);std::optional<Rates> rates; UI ui;
+    std::optional<Sample> previous=captureSample();auto health=collectHealth();auto inventory=inspect(256);std::optional<Rates> rates; UI ui;
     if(getuid()!=0&&storageMaintenanceHold())ui.message="Storage recovery hold: review Diagnosis before maintenance.";
-    auto lastTask=Sample::Clock::now(),lastDevice=Sample::Clock::now();const auto positive=[](long n){return n>0?static_cast<std::uint64_t>(n):0;};
-    auto refreshTasks=[&](bool reset){const auto now=Sample::Clock::now();auto current=inspect(1024);const Inspection empty;ui.taskModel=buildTaskView(reset?empty:inventory,current,std::chrono::duration<double>(now-lastTask).count(),positive(sysconf(_SC_CLK_TCK)),positive(sysconf(_SC_PAGESIZE)));inventory=std::move(current);lastTask=now;ui.selected=retainTaskSelection(ui.taskModel,ui.selected);ui.taskRows=filterTasks(ui.taskModel,ui.taskQuery,ui.taskSort);const auto cursor=reconcileTaskCursor(ui.taskRows,ui.selected,ui.page);ui.selected=cursor.selection;ui.page=cursor.page;};
+    auto lastTask=Sample::Clock::now(),lastDeviceLaunch=Sample::Clock::now();const auto positive=[](long n){return n>0?static_cast<std::uint64_t>(n):0;};
+    auto applyTasks=[&](Inspection current,Sample::Clock::time_point now,bool reset){const Inspection empty;ui.taskModel=buildTaskView(reset?empty:inventory,current,std::chrono::duration<double>(now-lastTask).count(),positive(sysconf(_SC_CLK_TCK)),positive(sysconf(_SC_PAGESIZE)));inventory=std::move(current);lastTask=now;ui.selected=retainTaskSelection(ui.taskModel,ui.selected);ui.taskRows=filterTasks(ui.taskModel,ui.taskQuery,ui.taskSort);const auto cursor=reconcileTaskCursor(ui.taskRows,ui.selected,ui.page,WorkspaceTable{height,226}.rows());ui.selected=cursor.selection;ui.page=cursor.page;};
+    auto refreshTasks=[&](bool reset){const auto now=Sample::Clock::now();applyTasks(inspect(1024),now,reset);};
     bool running=true,mapped=true,dirty=true;int draws=0;bool narrowRequested=false;auto next=Sample::Clock::now()+std::chrono::seconds(1);const auto deadline=Sample::Clock::now()+std::chrono::seconds(8);
+    auto controlTick=next;
+    struct MonitorRead { int mode=0; std::uint64_t epoch=0; Sample::Clock::time_point started; std::optional<Sample> sample; std::optional<DeviceSample> devices; std::optional<Inspection> tasks; };
+    std::future<MonitorRead> monitorRead; std::uint64_t monitorEpoch=0; int monitorMode=1;
+    auto resetMonitor=[&]{++monitorEpoch;previous.reset();ui.deviceBaseline.reset();next=Sample::Clock::now();};
+    auto toggleMonitor=[&]{ui.samplingPaused=!ui.samplingPaused;resetMonitor();if(!ui.samplingPaused){ui.history.push({});ui.transferHistory.clear();rates.reset();ui.deviceRows.clear();}ui.message=ui.samplingPaused?"Monitoring paused. Values frozen; tools remain available.":"Monitoring resumed. Collecting fresh baseline.";};
 #if defined(SYSPULSE_GUI_CAIRO)
     bool displayRefresh=true;
     auto adjustDisplay=[&](bool changed){
-        const int previousFit=fitGuiScale(wantedScale,screenW,screenH);
+        const int previousFit=fitGuiScale(wantedScale,screenW,screenH),previousScreenW=screenW,previousScreenH=screenH;
         XWindowAttributes root{};if(XGetWindowAttributes(d,RootWindow(d,s),&root)){screenW=std::max(700,root.width-40);screenH=std::max(620,root.height-60);}
         int automatic=currentDesktopScale(d,s);
 #if defined(SYSPULSE_GUI_RANDR)
@@ -818,7 +916,7 @@ int main(int argc,char** argv){
 #endif
         const int requested=preference?preference:automatic;
         const int fit=fitGuiScale(requested,screenW,screenH);
-        if(!changed&&requested==wantedScale&&previousFit==fit&&physicalW<=screenW&&physicalH<=screenH)return;
+        if(!changed&&requested==wantedScale&&previousFit==fit&&previousScreenW==screenW&&previousScreenH==screenH)return; // Respect a WM-maximized window when monitor geometry has not changed.
         wantedScale=requested;c.scalePreference=preference;
         const int newW=std::clamp(physicalPixels(width,fit),physicalPixels(700,fit),screenW),newH=std::clamp(physicalPixels(height,fit),physicalPixels(620,fit),screenH);
         ui.palette.close();ui.cancel();ui.offlineTarget.reset();ui.offlineChecked.reset();ui.packagePreview=0;ui.trimPreview=ui.cleanPreview=false;c.frameReady=false;c.clearTargets();c.focus=-1;c.mouseX=c.mouseY=-1;
@@ -851,33 +949,38 @@ int main(int argc,char** argv){
     if(!required)ui.packagePreview=0;
     if(required&&(ui.packagePreview!=required||std::chrono::steady_clock::now()>ui.packageExpires)){ui.packagePreview=0;ui.message="Run the matching successful package simulation first.";return;}if(op!=Operation::TrimRoot)ui.trimPreview=false;if(op==Operation::TrimRoot&&(!ui.trimPreview||std::chrono::steady_clock::now()>ui.trimExpires)){ui.message="Run a successful root TRIM preview first.";return;}if((op==Operation::EnableCompression||op==Operation::DisableCompression)&&!compressionChangeAllowed(compressionEvidence(),op==Operation::EnableCompression)){ui.message="Current swap/compression evidence is ineligible or unavailable.";return;}if(op==Operation::Clean&&(!ui.cleanPreview||std::chrono::steady_clock::now()>ui.previewExpires)){ui.message="Run Preview autoclean successfully before cleaning.";return;}if(unit.size()>40){ui.message="Service name too long for exact confirmation; refused.";return;}if(!cmd){ui.message="Action refused by scope or protected-service policy.";return;}if(getuid()==0||getuid()!=geteuid()){ui.message="Use an ordinary desktop account. Review refused.";return;}ui.operation=op;ui.mutationUnit=serviceMutation(op)?unit:std::string{};ui.planned=std::move(cmd);ui.expires=std::chrono::steady_clock::now()+std::chrono::seconds(30);ui.pending=4;ui.message=op==Operation::CompositorEnable?"Enable XFCE compositor for your current desktop?":op==Operation::CompositorDisable?"Disable XFCE compositor? May cause tearing; enable to restore.":op==Operation::TrimTimerEnable?"Enable and start distribution fstrim.timer? A missed scheduled TRIM may run immediately.":op==Operation::TrimTimerDisable?"Disable and stop distribution fstrim.timer? Re-enable to restore scheduled TRIM.":op==Operation::ProtectedRootScan?"Authorize a bounded read-only root filesystem scan? Only aggregate counts and sizes are returned; no files are changed.":op==Operation::CheckPackages?"Check package dependencies with administrator authorization?":op==Operation::ConfigurePackages?"Configure pending packages? Mandatory app backup and OS restore point; may restart services.":op==Operation::PreviewUpgrade?"Simulate package upgrades only? No installation.":op==Operation::ApplyUpgrade?"Upgrade installed packages (no removals)? Mandatory app backup and OS restore point; plan rechecked.":op==Operation::PreviewRepair?"Simulate dependency repair with no removals?":op==Operation::ApplyRepair?"Repair dependencies (no removals)? Mandatory app backup and OS restore point; plan rechecked.":op==Operation::PreviewTrim?"Authorize root filesystem TRIM dry-run?":op==Operation::TrimRoot?"Discard unused blocks on root filesystem only?":op==Operation::EnableCompression?"Enable runtime zswap? Uses RAM and CPU for compression.":op==Operation::DisableCompression?"Disable new runtime zswap compression?":op==Operation::PreviewClean?"Authorize an APT cleanup simulation only (no changes)?":op==Operation::Refresh?"Refresh APT package lists with administrator authorization?":op==Operation::Clean?"Delete obsolete downloaded APT archives? This cannot be undone." :op==Operation::WifiEnable?"Enable Wi-Fi radio?":op==Operation::WifiDisable?"Disable Wi-Fi? This may disconnect your network.":op==Operation::PowerBalanced?"Set the balanced power profile?":op==Operation::PowerSaver?"Set the power-saver profile?":op==Operation::PowerPerformance?"Set performance profile? Battery use and heat may increase.":op==Operation::FirewallStatus?"Authorize read-only firewall status inspection?":(op==Operation::StartSystemService?"Start system service ":op==Operation::StopSystemService?"Stop system service (may interrupt apps) ":op==Operation::RestartSystemService?"Restart system service (may interrupt apps) ":op==Operation::RestartUserService?"Restart user service (may interrupt apps) ":op==Operation::StartService?"Start user service ":"Stop user service (may interrupt apps) ")+unit+"?";};
     auto navigate=[&](GuiPage page,bool loadReport=true){
+        ui.reportSearchEditing=false;ui.reportSearch.clear();ui.reportFocus=false;
         ui.palette.close();
+        resetMonitor();
         ui.cancel();ui.settingsPage=false;ui.aiPage=false;ui.hubPage=ui.backupPage=ui.scanPage=ui.performancePage=ui.tasks=ui.startupPage=ui.maintenancePage=ui.toolsPage=ui.advancedPage=ui.storagePage=false;
         ui.offlineTarget.reset();ui.offlineChecked.reset();ui.offlineSelected.reset();ui.packagePreview=0;ui.cleanPreview=ui.trimPreview=false;ui.serviceListFresh=false;ui.selectedService.reset();ui.selected.reset();ui.startupSelected.reset();ui.page=ui.outputPage=0;ui.taskSearch=false;ui.backupEditing=false;ui.output.clear();c.focus=-1;
         switch(page){
         case GuiPage::Overview:ui.message="Overview. Choose a reviewed action.";break;
         case GuiPage::Performance:ui.performancePage=true;ui.performanceView=PerformanceView::Summary;ui.message="Select a resource card for details. Select again for summary.";break;
-        case GuiPage::Processes:ui.tasks=true;ui.taskFrozen=false;ui.taskQuery.clear();refreshTasks(true);ui.message="Select a process to review.";break;
+        case GuiPage::Processes:ui.tasks=true;ui.taskFrozen=ui.samplingPaused;ui.taskQuery.clear();refreshTasks(true);ui.message="Select a process to review.";break;
         case GuiPage::Storage:ui.maintenancePage=ui.storagePage=true;ui.offlineList.clear();launch(Operation::OfflineInventory);break;
         case GuiPage::Startup:ui.startupPage=true;ui.startupList=ui.startup.scan();ui.packages=auditPackages();ui.message=ui.startupList.status;break;
         case GuiPage::Services:ui.maintenancePage=true;ui.services.clear();launch(ui.serviceInventory());break;
         case GuiPage::SystemTools:ui.maintenancePage=ui.toolsPage=true;ui.compression=compressionEvidence();ui.message="System tools: select a reviewed action.";break;
         case GuiPage::Network:ui.maintenancePage=ui.advancedPage=true;ui.message="Network, power and diagnostics.";break;
         case GuiPage::Recovery:ui.backupPage=true;ui.message="Enter the source and a new destination path.";break;
-        case GuiPage::AiRecovery:ui.hubPage=true;ui.aiPage=true;ui.aiRequest.clear();ui.aiEvidence.clear();ui.report="Start Intelligent diagnosis. Nothing is sent by opening this workspace.\n";ui.message="Run intelligent diagnosis, review findings, then open a native repair review.";break;
+        case GuiPage::AiRecovery:ui.hubPage=true;ui.aiPage=true;ui.aiRequest.clear();ui.aiEvidence.clear();ui.report="Start Intelligent diagnosis offline, or request optional online opinions. AI lab is separate. Nothing is sent by opening this workspace.\n";ui.message="Run intelligent diagnosis, review findings, then open a native repair review.";break;
         case GuiPage::Reports:ui.hubPage=true;for(std::size_t i=0;i<ui.available.size();++i)ui.available[i]=desktopAvailable(i);ui.report="Local health report not yet collected.\n";ui.message="Desktop tools and local report.";if(loadReport){try{ui.deepReading=std::async(std::launch::async,[]{return healthReport(collectHealth(),collectPressure(),inspect(256));});ui.healthReading=true;ui.message="Collecting local health report in background...";}catch(...){ui.message="Report worker could not start.";}}break;
         }
     };
     auto deepDiagnosis=[&](){
         if(ui.busy())return;
-        try{ui.deepReading=std::async(std::launch::async,[]{(void)storageMaintenanceHold();return intelligentDiagnosis();});ui.report="Collecting bounded local diagnostic evidence...\nNo upload or changes.\n";ui.outputPage=0;ui.message="Deep diagnosis running; review evidence and coverage when complete.";}
+        try{ui.autoWebResearch=automaticPublicResearchEnabled();const bool web=ui.autoWebResearch;ui.deepReading=std::async(std::launch::async,[web]{(void)storageMaintenanceHold();auto result=offlineHybridDiagnosis(intelligentDiagnosis());if(web)try{result+="\n"+publicSystemResearch();}catch(...){result+="\nPublic research unavailable; local evidence retained.\n";}return result;});ui.report="Collecting bounded local diagnostic evidence...\nNo raw log upload or changes.\n";ui.outputPage=0;ui.message="Deep diagnosis running; review evidence and coverage when complete.";}
         catch(...){ui.message="Diagnostic worker could not start.";}
         dirty=true;
     };
     auto previewAi=[&](){
         if(ui.busy())return;
+        if(!ui.adaptiveAiEnabled){ui.cancel();deepDiagnosis();return;}
+        if(ui.aiLabWorker.valid()){ui.aiLabAuto=false;ui.message="AI lab paused; wait for its active bounded request to finish, then run diagnosis.";dirty=true;return;}
+        ui.aiLabAuto=false;
         ui.cancel();ui.aiRequest="consent-ready";ui.pending=11;ui.expires=std::chrono::steady_clock::now()+std::chrono::seconds(60);
-        ui.message="Run intelligent diagnosis with online research? Only fixed diagnostic categories and votes go to AI providers; public search uses fixed queries. Services may see your IP, retain requests or use them for training. No raw logs, account data or repair authorization.";
+        ui.message="Run adaptive diagnosis? Synthetic tests and fixed categories/votes go only to reviewed free services. Public web queries also run. Services may see your IP and retain requests. No raw logs, account data or repair authorization.";
         dirty=true;
     };
     auto openSettings=[&](){navigate(GuiPage::Overview);ui.settingsPage=true;ui.legacy=readLegacyPreferences();ui.message="Settings are local; legacy installation is unchanged.";};
@@ -892,6 +995,11 @@ int main(int argc,char** argv){
     };
     while(running){
         clipboard.expire();
+        if(ui.aiLabWorker.valid()&&ui.aiLabWorker.wait_for(std::chrono::seconds(0))==std::future_status::ready){try{auto result=ui.aiLabWorker.get();if(mapped&&ui.aiPage&&ui.aiLabAuto&&!ui.busy()&&!ui.pending){ui.report=std::move(result);ui.outputPage=0;ui.message="AI lab cycle complete. Eligible models are retested automatically; no repair authorized.";dirty=true;}}catch(...){ui.aiLabAuto=false;if(ui.aiPage){ui.message="AI lab worker failed; stopped.";dirty=true;}}}
+        const auto labNow=std::chrono::steady_clock::now();
+        if(ui.aiLabAuto&&labNow>=ui.aiLabExpires){ui.aiLabAuto=false;if(ui.aiPage){ui.message="AI lab session expired. Re-enable explicitly to continue.";dirty=true;}}
+        if(!smoke&&ui.adaptiveAiEnabled&&ui.aiLabAuto&&mapped&&ui.aiPage&&!ui.busy()&&!ui.pending&&!ui.palette.active()&&!ui.aiLabWorker.valid()&&labNow>=ui.aiLabNext){ui.aiLabNext=labNow+std::chrono::minutes(1);try{ui.aiLabWorker=std::async(std::launch::async,[]{return adaptiveAiQualification();});ui.message="AI lab checking eligible free routes; cooldowns enforced.";dirty=true;}catch(...){ui.aiLabAuto=false;ui.message="AI lab could not start.";dirty=true;}}
+
         if(ui.reviewVisible){auto v=ui.repairReview.snapshot();if(v.request!=ui.reviewView.request||v.waiting!=ui.reviewView.waiting||v.transcript!=ui.reviewView.transcript||v.running!=ui.reviewView.running||v.cancelled!=ui.reviewView.cancelled||v.overflow!=ui.reviewView.overflow){if(v.request!=ui.reviewView.request||v.waiting!=ui.reviewView.waiting||v.transcript!=ui.reviewView.transcript){ui.reviewPage=ui.reviewSeen=0;ui.reviewAnswer.clear();}ui.reviewView=std::move(v);c.frameReady=false;dirty=true;}}
 
         const bool repairWasActive=ui.desktop.repairPassActive();ui.desktop.reap();if(repairWasActive&&!ui.desktop.repairPassActive()){ui.message="Repair terminal closed. Review receipts and refresh diagnosis; no success assumed.";dirty=true;}
@@ -930,7 +1038,7 @@ int main(int argc,char** argv){
                 else{auto cmd=commandFor(Operation::OfflineInfo,ui.offlineTarget->path);if(cmd&&ui.job.start(*cmd)){ui.operation=Operation::OfflineInfo;ui.message="Verifying UDisks device identity...";}else{ui.offlineTarget.reset();ui.offlineChecked.reset();ui.message="UDisks utility missing or refused.";}}
             }else{ui.offlineList=list?*list:std::vector<OfflineDevice>{};ui.offlineSelected.reset();ui.offlineChecked.reset();ui.page=0;ui.message=!list?"Cannot verify offline device inventory.":ui.offlineList.empty()?"No eligible unmounted ext filesystem found.":"Select an eligible offline device.";}
         }else if(ui.operation==Operation::OfflineInfo){
-            auto object=result->code==0&&!result->truncated&&ui.offlineTarget&&mapped?offlineObjectInfo(result->output,*ui.offlineTarget):std::nullopt;
+            auto object=result->code==0&&!result->truncated&&ui.offlineTarget&&mapped?offlineStructuredObject(result->output,*ui.offlineTarget):std::nullopt;
             auto op=ui.offlineFix?Operation::OfflineRepair:Operation::OfflineCheck;
             auto cmd=object?commandFor(op,*object):std::nullopt;
             if(cmd&&ui.job.start(*cmd)){ui.operation=op;ui.message="Waiting for UDisks. Do not disconnect or shut down.";}
@@ -947,6 +1055,7 @@ int main(int argc,char** argv){
         if(clipboard.handle(ev,pasted)){
             if(pasted&&!ui.pending&&!ui.busy()&&!ui.palette.active()&&mapped){
                 if(ui.tasks&&ui.taskSearch){if(ui.taskEditor.apply(ui.taskQuery,EditKey::Insert,false,*pasted,128)){ui.selected.reset();ui.page=0;ui.taskRows=filterTasks(ui.taskModel,ui.taskQuery,ui.taskSort);}dirty=true;}
+                else if(ui.hubPage&&ui.aiPage&&ui.reportSearchEditing){ui.reportEditor.apply(ui.reportSearch,EditKey::Insert,false,*pasted,128);dirty=true;}
                 else if(ui.backupPage&&ui.backupEditing){auto& field=ui.backupField?ui.backupDestination:ui.backupSource;ui.cancel();ui.backupEditor().apply(field,EditKey::Insert,false,*pasted,240);dirty=true;}
             }
             continue;
@@ -960,17 +1069,31 @@ int main(int argc,char** argv){
 #endif
         if(ev.type==MappingNotify){XRefreshKeyboardMapping(&ev.xmapping);continue;}
         if(XFilterEvent(&ev,w))continue;
-        switch(ev.type){case FocusIn:if(ic)XSetICFocus(ic);break;case FocusOut:if(ic)XUnsetICFocus(ic);break;case Expose:dirty=true;break;case MotionNotify:{auto hit=[&](int x,int y){for(std::size_t i=0;i<c.targets.size();++i)if(c.targets[i].contains(x,y))return i;return c.targets.size();};const auto before=hit(c.mouseX,c.mouseY);c.mouseX=logicalPixels(ev.xmotion.x,activeScale);c.mouseY=logicalPixels(ev.xmotion.y,activeScale);if(before!=hit(c.mouseX,c.mouseY)&&!ui.busy())dirty=true;break;}case LeaveNotify:c.mouseX=c.mouseY=-1;dirty=true;break;case ConfigureNotify:
+        switch(ev.type){case FocusIn:if(ic)XSetICFocus(ic);break;case FocusOut:if(ic)XUnsetICFocus(ic);ui.reportSearchEditing=false;dirty=true;break;case Expose:dirty=true;break;case MotionNotify:{auto hit=[&](int x,int y){for(std::size_t i=0;i<c.targets.size();++i)if(c.targets[i].contains(x,y))return i;return c.targets.size();};const auto before=hit(c.mouseX,c.mouseY);c.mouseX=logicalPixels(ev.xmotion.x,activeScale);c.mouseY=logicalPixels(ev.xmotion.y,activeScale);if(before!=hit(c.mouseX,c.mouseY)&&!ui.busy())dirty=true;break;}case LeaveNotify:c.mouseX=c.mouseY=-1;dirty=true;break;case ConfigureNotify:
 #if defined(SYSPULSE_GUI_CAIRO)
         displayRefresh=true;
 #endif
-        ui.repairCatalog=false;ui.repairHost.clear();ui.closeRecoveryForm();if(ui.reviewVisible){ui.repairReview.cancel();ui.reviewSeen=0;ui.reviewAnswer.clear();}ui.palette.close();physicalW=ev.xconfigure.width;physicalH=ev.xconfigure.height;activeScale=fitGuiScale(wantedScale,physicalW,physicalH);width=logicalPixels(physicalW,activeScale);height=logicalPixels(physicalH,activeScale);ui.outputPage=0;c.focus=-1;c.frameReady=false;c.clearTargets();if(ui.pending){ui.cancel();ui.message="Review cancelled after resize. Review the action again.";}dirty=true;break;case UnmapNotify:ui.repairCatalog=false;ui.repairHost.clear();ui.closeRecoveryForm();if(ui.reviewVisible){ui.repairReview.cancel();ui.reviewSeen=0;ui.reviewAnswer.clear();}ui.palette.close();if(!ui.job.lockAdmin())ui.revokeAdminAfterJob=true;mapped=false;c.frameReady=false;c.focus=-1;ui.deviceBaseline.reset();ui.deviceRows.clear();ui.transferHistory.clear();if(!ui.copying.valid()&&!ui.cacheApplying.valid())ui.cancel();ui.serviceListFresh=false;ui.selectedService.reset();ui.offlineTarget.reset();ui.offlineChecked.reset();ui.offlineRevalidate=false;ui.packagePreview=0;ui.trimPreview=false;ui.cleanPreview=false;if(!ui.copying.valid())ui.message="Review cancelled when hidden.";break;case MapNotify:mapped=true;if(!ui.samplingPaused){previous=captureSample();rates.reset();ui.history.push({});}next=Sample::Clock::now()+std::chrono::seconds(1);dirty=true;break;case ClientMessage:if(static_cast<Atom>(ev.xclient.data.l[0])==close){if(ui.reviewVisible&&ui.repairReview.active())ui.repairReview.cancel();if(ui.closeAllowed())running=false;else{ui.message="Operation in progress; close after it finishes.";dirty=true;}}break;case ButtonPress:{
+        if(ev.xconfigure.width==physicalW&&ev.xconfigure.height==physicalH)break; // A move or redundant notification is not a resize.
+        ui.repairCatalog=false;ui.repairHost.clear();ui.closeRecoveryForm();ui.closeTechnologyForm();if(ui.reviewVisible){ui.repairReview.cancel();ui.reviewSeen=0;ui.reviewAnswer.clear();}ui.palette.close();physicalW=ev.xconfigure.width;physicalH=ev.xconfigure.height;activeScale=fitGuiScale(wantedScale,physicalW,physicalH);width=logicalPixels(physicalW,activeScale);height=logicalPixels(physicalH,activeScale);ui.outputPage=0;c.focus=-1;c.frameReady=false;c.clearTargets();if(ui.pending){ui.cancel();ui.message="Review cancelled after resize. Review the action again.";}dirty=true;break;case UnmapNotify:ui.repairCatalog=false;ui.repairHost.clear();ui.closeRecoveryForm();ui.closeTechnologyForm();if(ui.reviewVisible){ui.repairReview.cancel();ui.reviewSeen=0;ui.reviewAnswer.clear();}ui.palette.close();if(!ui.job.lockAdmin())ui.revokeAdminAfterJob=true;mapped=false;c.frameReady=false;c.focus=-1;ui.deviceBaseline.reset();ui.deviceRows.clear();ui.transferHistory.clear();if(!ui.copying.valid()&&!ui.cacheApplying.valid())ui.cancel();ui.serviceListFresh=false;ui.selectedService.reset();ui.offlineTarget.reset();ui.offlineChecked.reset();ui.offlineRevalidate=false;ui.packagePreview=0;ui.trimPreview=false;ui.cleanPreview=false;if(!ui.copying.valid())ui.message="Review cancelled when hidden.";break;case MapNotify:mapped=true;resetMonitor();if(!ui.samplingPaused){rates.reset();ui.history.push({});}dirty=true;break;case ClientMessage:if(static_cast<Atom>(ev.xclient.data.l[0])==close){if(ui.reviewVisible&&ui.repairReview.active())ui.repairReview.cancel();if(ui.closeAllowed())running=false;else{ui.message="Operation in progress; close after it finishes.";dirty=true;}}break;case ButtonPress:{
             const GuiLayout layout(width);[[maybe_unused]] int& logicalWidth=width;const int realX=logicalPixels(ev.xbutton.x,activeScale),y=logicalPixels(ev.xbutton.y,activeScale),x=realX-layout.sidebar,width=layout.content,bw=(width-80-30)/4;
             if(!c.frameReady)break;
-            if(ui.recoveryFormVisible){if(ev.xbutton.button==Button1){const int fullWidth=layout.sidebar+width,tw=(fullWidth-64)/7,lx=std::min(280,fullWidth/3);if(y>=83&&y<113&&realX>=28&&realX<28+7*tw){const auto i=static_cast<unsigned>((realX-28)/tw);if(i<7&&static_cast<unsigned>(ui.recoveryForm.route)!=i)ui.recoveryForm.reset(static_cast<RecoveryRoute>(i));}else if(y>=119&&y<149&&realX>=28&&realX<480){if(realX<248)ui.recoveryForm.reset(RecoveryRoute::ApplyImageTransaction);else if(realX>=260)ui.recoveryForm.reset(RecoveryRoute::RecoverImageTransaction);}else if(y>=160&&realX>=28+lx&&realX<fullWidth-28){const auto i=static_cast<std::size_t>((y-160)/43);if(i<ui.recoveryForm.count()&&(y-160)%43<30)ui.recoveryForm.selected=i;}if(y>=height-40&&y<height-10){if(realX>=28&&realX<188)ui.closeRecoveryForm();else if(realX>=200&&realX<390)ui.openRecoveryFormReview();}c.frameReady=false;dirty=true;}break;}
+            if(c.modalScope&&ev.xbutton.button==Button1&&std::any_of(c.disabled.begin(),c.disabled.end(),[&](const auto& r){return r.contains(realX,y);}))break;
+            if(ev.xbutton.button==Button1){ui.reportSearchEditing=false;if(c.modalScope){for(std::size_t i=0;i<c.targets.size();++i)if(c.targets[i].contains(realX,y)){c.focus=static_cast<int>(i);break;}}}
+            if(ui.technologyFormVisible){if(ui.technologyManager){
+                if(ev.xbutton.button==Button1){const TechnologyManagerLayout m{layout.sidebar+width,height};const auto& ids=optionalTechnologyIds();
+                    for(unsigned i=0;i<ids.size();++i)if(m.choice(static_cast<int>(i)).contains(realX,y))ui.technologyChoice=i;
+                    if(m.action(0).contains(realX,y))ui.closeTechnologyForm();
+                    else if(!ui.busy()&&m.action(3).contains(realX,y)){const std::string id(ids[ui.technologyChoice]);if(!technologyInstallPackage(id).empty()){ui.closeTechnologyForm();navigate(GuiPage::Reports,false);const bool opened=ui.desktop.launchTechnologySetup(id);ui.report=opened?"Separate native maintenance wizard opened with selected tool. No approval or package action has been performed. It checks storage safety and requires a fresh reviewed plan.\n":"Installed native maintenance wizard unavailable or untrusted. No package action performed.\n";ui.message=opened?"Review in the maintenance wizard.":"Installation review unavailable.";}}
+                    else if(!ui.busy()&&(m.action(1).contains(realX,y)||m.action(2).contains(realX,y))){const std::string id(ids[ui.technologyChoice]);const bool fixture=m.action(2).contains(realX,y);
+                        if(!fixture||!technologyQualificationPrerequisites(id).empty()){ui.closeTechnologyForm();navigate(GuiPage::Reports,false);try{ui.deepReading=std::async(std::launch::async,[id,fixture]{return fixture?technologyQualification(id).report:technologyPackagePlan(id).report;});ui.report="Collecting "+id+(fixture?" disposable fixture evidence...\n":" package preview...\n");ui.message=fixture?"Private disposable data only.":"Offline APT simulation only.";}catch(...){ui.message="Technology worker unavailable.";}}
+                    }
+                }c.frameReady=false;dirty=true;break;
+            }if(ui.applicationForm){if(ev.xbutton.button==Button1&&y>=height-40&&y<height-10){if(realX>=28&&realX<188)ui.closeTechnologyForm();else if(realX>=200&&realX<390&&validApplicationPackage(ui.technologyPath)&&!ui.busy()){const auto name=ui.technologyPath;ui.closeTechnologyForm();navigate(GuiPage::Reports,false);try{ui.deepReading=std::async(std::launch::async,[name]{return applicationReview(name);});ui.report="Inspecting package metadata and simulation...\n";ui.message="Read-only application review.";}catch(...){ui.message="Package review unavailable.";}}}c.frameReady=false;dirty=true;break;}if(ev.xbutton.button==Button1){const int tw=(layout.sidebar+width-80)/2;for(unsigned i=0;i<evidenceLabels.size();++i)if(GuiRect{28+static_cast<int>(i%2)*(tw+24),90+42*static_cast<int>(i/2),tw,30}.contains(realX,y)){ui.technologyChoice=i;ui.technologyPath.clear();ui.technologyEditor.reset(ui.technologyPath);c.focus=-1;}
+                if(y>=height-40&&y<height-10){if(realX>=28&&realX<188)ui.closeTechnologyForm();else if(realX>=200&&realX<390&&!ui.technologyPath.empty()&&ui.technologyPath.front()=='/'&&!ui.busy()){const std::vector<std::string> args{evidenceRoutes[ui.technologyChoice],ui.technologyPath};ui.closeTechnologyForm();navigate(GuiPage::Reports,false);try{ui.deepReading=std::async(std::launch::async,[args]{const auto r=technologyOperation(args);return "Evidence status: "+std::to_string(r.status)+"\n"+r.report;});ui.report="Collecting selected local file evidence...\n";ui.message="Read-only evidence running.";}catch(...){ui.message="Evidence worker unavailable.";}}}c.frameReady=false;dirty=true;}break;}
+            if(ui.recoveryFormVisible){if(ev.xbutton.button==Button1){const RecoverySelector selector{layout.sidebar+width,static_cast<int>(ui.recoveryForm.route)};const int route=selector.hit(realX,y);if(route>=0&&route!=selector.route){ui.recoveryForm.reset(static_cast<RecoveryRoute>(route));c.focus=-1;}else for(std::size_t i=0;i<ui.recoveryForm.count();++i)if(selector.field(static_cast<int>(i)).contains(realX,y))ui.recoveryForm.selected=i;if(y>=height-40&&y<height-10){if(realX>=28&&realX<188)ui.closeRecoveryForm();else if(realX>=200&&realX<390&&ui.recoveryForm.valid())ui.openRecoveryFormReview();}c.frameReady=false;dirty=true;}break;}
             if(ui.repairCatalog){if(ev.xbutton.button==Button1){const int fullWidth=layout.sidebar+width,tileW=(fullWidth-80)/2;for(unsigned i=0;i<9;++i){const int tx=28+static_cast<int>(i%2)*(tileW+24),ty=100+static_cast<int>(i/2)*54;if(realX>=tx&&realX<tx+tileW&&y>=ty&&y<ty+30){ui.openRepairRoute(i);break;}}if(ui.repairCatalog&&y>=452&&y<482){if(realX>=28&&realX<228)ui.openRepairRoute(9);else if(realX>=240&&realX<440)ui.openRepairRoute(10);else if(realX>=452&&realX<612)ui.openRepairRoute(11);}if(ui.repairCatalog&&realX>=28&&realX<328&&y>=492&&y<522){ui.recoveryForm.reset(RecoveryRoute::Initramfs);ui.recoveryFormVisible=true;}if(ui.repairCatalog&&realX>=28&&realX<188&&y>=height-40&&y<height-10){ui.repairCatalog=false;ui.repairHost.clear();}c.frameReady=false;dirty=true;}break;}
             if(ui.reviewVisible){if(ev.xbutton.button==Button1){if(y>=height-140&&y<height-110){if(realX>=24&&realX<124&&ui.reviewPage)--ui.reviewPage;else if(realX>=136&&realX<236&&ui.reviewPage+1<ui.reviewPages)++ui.reviewPage;}else if(y>=height-40&&y<height-10){if(realX>=28&&realX<218)ui.submitReview();else if(realX>=230&&realX<410){if(ui.repairReview.active())ui.repairReview.cancel();else{ui.report=ui.reviewView.transcript;ui.outputPage=0;ui.reviewVisible=false;ui.message="Repair review closed; inspect outcome before retrying.";}}}c.frameReady=false;dirty=true;}break;}
-            if((ev.xbutton.button==Button4||ev.xbutton.button==Button5)&&!ui.pending&&!ui.palette.active()&&realX>=layout.sidebar){const bool down=ev.xbutton.button==Button5;std::size_t count=0,rows=1;if(ui.toolsPage){count=ui.output.size();rows=toolOutputRows(width,height,ui.toolGroup);}else if(ui.scanPage){count=ui.scanRows.size();rows=15;}else if(ui.hubPage){count=reportRows(c,ui.report,layout.content-76).size();rows=ui.aiPage?aiReportRows(height):6;}else if(ui.maintenancePage){count=ui.output.size();rows=5;}if(count){if(down&&ui.outputPage<lastPage(count,rows))++ui.outputPage;else if(!down&&ui.outputPage)--ui.outputPage;c.frameReady=false;dirty=true;}break;}
+            if((ev.xbutton.button==Button4||ev.xbutton.button==Button5)&&!ui.pending&&!ui.palette.active()&&realX>=layout.sidebar){const bool down=ev.xbutton.button==Button5;std::size_t count=0,rows=1;if(ui.toolsPage){count=ui.output.size();rows=toolOutputRows(width,height,ui.toolGroup);}else if(ui.scanPage){count=ui.scanRows.size();rows=homeScanRows(height);}else if(ui.hubPage){count=reportRows(c,ui.report,layout.content-76).size();rows=ui.aiPage?aiReportRows(height,ui.reportFocus):desktopReportRows(height);}else if(ui.maintenancePage){const MaintenanceLayout ml{width,height};if(!ui.advancedPage&&!ui.storagePage&&ml.services().contains(x,y)){if(down&&ui.page<lastPage(ui.services.size(),ml.rows()))++ui.page;else if(!down&&ui.page)--ui.page;ui.selectedService.reset();dirty=true;break;}count=commandDisplayRows(c,ui.output,ui.advancedPage?width-76:ml.output().w-28).size();rows=ui.advancedPage?networkOutputRows(height):ml.outputRows();}if(count){if(down&&ui.outputPage<lastPage(count,rows))++ui.outputPage;else if(!down&&ui.outputPage)--ui.outputPage;c.frameReady=false;dirty=true;}break;}
             if(ui.busy()||ev.xbutton.button!=Button1)break;
             if(ui.palette.active()){if(!ui.pending){if(auto index=PaletteLayout(layout.sidebar+width,height).hit(realX,y,ui.palette.hits().size())){if(auto page=ui.palette.choose(*index))navigate(*page);}}else ui.palette.close();c.frameReady=false;dirty=true;break;}
             c.focus=-1;
@@ -978,7 +1101,7 @@ int main(int argc,char** argv){
             if(std::any_of(c.disabled.begin(),c.disabled.end(),[&](const auto& r){return r.contains(realX,y);})){ui.message=ui.pending?ui.message:"Control unavailable until its prerequisite is satisfied.";dirty=true;break;}
             if(realX<layout.sidebar){if(!ui.pending){if(GuiRect{8,height-62,layout.sidebar-16,34}.contains(realX,y)){c.frameReady=false;openSettings();}else if(auto page=layout.navHit(realX,y)){c.frameReady=false;navigate(*page);}}dirty=true;break;}
             c.frameReady=false;dirty=true;
-            if(ui.scanPage&&!ui.pending){if(y>=188&&y<218&&x>=38&&x<198){ui.scanRows.clear();ui.outputPage=0;ui.scanning=std::async(std::launch::async,[]{std::atomic_bool cancel{false};return scanAccountHome({},cancel);});ui.message="Scanning home storage...";}else if(y>=188&&y<218&&x>=208&&x<368){ui.scanPage=false;ui.message="Storage recovery.";}else if(y>=188&&y<218&&x>=378&&x<576){review(Operation::ProtectedRootScan);}else if(y>=508&&y<538&&x>=38&&x<138&&ui.outputPage)--ui.outputPage;else if(y>=508&&y<538&&x>=150&&x<250&&(ui.outputPage+1)*15<ui.scanRows.size())++ui.outputPage;dirty=true;break;}
+            if(ui.scanPage&&!ui.pending){if(y>=188&&y<218&&x>=38&&x<198){ui.scanRows.clear();ui.outputPage=0;ui.scanning=std::async(std::launch::async,[]{std::atomic_bool cancel{false};return scanAccountHome({},cancel);});ui.message="Scanning home storage...";}else if(y>=188&&y<218&&x>=208&&x<368){ui.scanPage=false;ui.message="Storage recovery.";}else if(y>=188&&y<218&&x>=378&&x<576){review(Operation::ProtectedRootScan);}else if(y>=height-116&&y<height-86&&x>=38&&x<138&&ui.outputPage)--ui.outputPage;else if(y>=height-116&&y<height-86&&x>=150&&x<250&&ui.outputPage<lastPage(ui.scanRows.size(),homeScanRows(height)))++ui.outputPage;dirty=true;break;}
             if(y>=height-39&&y<height-9&&ui.pending){
                 if(x>=402&&x<572&&(ui.pending==14||(ui.pending==13&&ui.themeRestore))){
                     const auto lines=reviewLines(c,ui.message,width-72);
@@ -1004,8 +1127,8 @@ int main(int argc,char** argv){
                     }else{ui.offlineTarget.reset();ui.offlineChecked.reset();ui.message="Offline review expired or no ordinary account.";}
                 }
                 else if(ui.pending==13){if(ui.themePlan&&std::chrono::steady_clock::now()<=ui.expires){auto plan=*ui.themePlan;try{ui.themeApplying=std::async(std::launch::async,[plan]{return executeThemeRepair(plan);});ui.themeReversing=ui.themeRestore.has_value();ui.themeInFlight=plan;ui.message="Applying reviewed GTK theme trial; no automatic retry.";}catch(...){ui.themeInFlight.reset();ui.themeReversing=false;ui.message="Theme worker could not start.";}}else ui.message="Theme review expired.";ui.cancel();dirty=true;break;}
-                else if(ui.pending==11){if(ui.aiRequest=="consent-ready"&&std::chrono::steady_clock::now()<=ui.expires){try{ui.deepReading=std::async(std::launch::async,[]{(void)storageMaintenanceHold();return assistedDiagnosis(intelligentDiagnosis());});ui.aiReading=true;ui.message="Collecting local evidence, researching and comparing online results...";}catch(...){ui.message="AI worker could not start.";}}else ui.message="AI review expired or changed; no request sent.";ui.cancel();dirty=true;break;}
-                else if(ui.pending==10){if(std::chrono::steady_clock::now()<=ui.expires&&ui.sharedReport==ui.report){auto result=exportSharedHealthReport(ui.sharedReport);ui.message=result.message;}else ui.message="Shared report review expired or changed.";ui.cancel();dirty=true;break;}
+                else if(ui.pending==11){if(ui.adaptiveAiEnabled&&(ui.aiRequest=="consent-ready"||ui.aiRequest=="qualification-ready")&&std::chrono::steady_clock::now()<=ui.expires){try{const bool lab=ui.aiRequest=="qualification-ready";if(lab){ui.aiLabAuto=true;ui.aiLabNext=std::chrono::steady_clock::now();ui.aiLabExpires=ui.aiLabNext+std::chrono::hours(24);ui.message="AI lab active for this session; stop any time. No machine data sent by the lab.";}else{ui.aiLabAuto=false;ui.deepReading=std::async(std::launch::async,[]{(void)storageMaintenanceHold();return assistedDiagnosis(intelligentDiagnosis());});ui.aiReading=true;ui.message="Collecting local evidence and comparing qualified AI routes...";}}catch(...){ui.message="AI worker could not start.";}}else ui.message="AI review expired; no online request.";ui.cancel();dirty=true;break;}
+                else if(ui.pending==10){if(std::chrono::steady_clock::now()<=ui.expires&&ui.sharedReport==ui.report){auto result=exportSharedHealthReport(ui.sharedReport,ui.sharedFormat);ui.message=result.message;}else ui.message="Shared report review expired or changed.";ui.cancel();dirty=true;break;}
                 else if(ui.pending==14){if(ui.pointerRestore&&std::chrono::steady_clock::now()<=ui.expires){const auto plan=*ui.pointerRestore;try{ui.pointerRestoring=std::async(std::launch::async,[plan]{return executePointerRepair(plan);});ui.completedPointerTrial.reset();ui.message="Restoring one reviewed pointer setting; no automatic retry.";}catch(...){ui.message="Reversal worker could not start.";}}else ui.message="Reversal review expired.";ui.cancel();dirty=true;break;}
                 else if(ui.pending==9){if(ui.pointerPlan&&std::chrono::steady_clock::now()<=ui.expires){const auto plan=*ui.pointerPlan;try{ui.completedPointerTrial.reset();ui.pointerApplying=std::async(std::launch::async,[plan]{return applyGuidedPointerTrial(plan);});ui.message="Applying one reviewed user setting; no automatic retry.";}catch(...){ui.message="Setting worker could not start.";}}else ui.message="Pointer review expired.";ui.cancel();dirty=true;break;}
                 else if(ui.pending==8){if(std::chrono::steady_clock::now()<=ui.expires){try{ui.deepReading=std::async(std::launch::async,[]{return publicIssueResearch();});ui.publicResearchReading=true;ui.message="Searching two public trackers; no local data sent.";}catch(...){ui.message="Research worker could not start.";}}else ui.message="Research review expired.";ui.cancel();dirty=true;break;}
@@ -1013,7 +1136,7 @@ int main(int argc,char** argv){
                 else if(ui.pending==6){ui.copying=std::async(std::launch::async,[&ui]{return ui.backup.apply();});ui.pending=0;ui.backupPlan.reset();ui.message="Copying and verifying. Keep this window open.";dirty=true;break;}
                 else if(ui.pending==3){ui.message=ui.startup.apply()?"Startup file moved. Effective at next login.":"Toggle refused, expired or file changed.";ui.startupList=ui.startup.scan();ui.startupSelected.reset();}
                 else ui.message=ui.process.terminate()?"SIGTERM accepted by kernel. Refresh to check exit.":"Request refused, expired or process already gone.";
-                ui.cancel();health=collectHealth();if(ui.tasks){ui.taskFrozen=false;refreshTasks(true);}else inventory=inspect(256);ui.selected.reset();ui.page=0;}
+                ui.cancel();health=collectHealth();if(ui.tasks){ui.taskFrozen=ui.samplingPaused;refreshTasks(true);}else inventory=inspect(256);ui.selected.reset();ui.page=0;}
                 else if(x>=280&&x<390){ui.cancel();ui.offlineTarget.reset();ui.offlineChecked.reset();ui.packagePreview=0;ui.cleanPreview=false;ui.trimPreview=false;ui.trimPreview=false;ui.cleanPreview=false;ui.message="Cancelled. No changes made.";}
                 dirty=true;break;
             }
@@ -1036,28 +1159,41 @@ int main(int argc,char** argv){
                 else if(right(406)&&ui.legacy&&ui.legacy->artwork){const bool reviewed=*ui.legacy->artwork;if(importLegacyArtwork(reviewed)){c.artwork=reviewed;ui.message="Reviewed legacy artwork preference imported. Other settings untouched.";}else ui.message="Legacy settings changed or could not be saved. Refresh and review again.";}
                 else if(left(502)){navigate(GuiPage::Reports);}else if(right(502)){navigate(GuiPage::Overview);}
                 dirty=true;break;}
-            if(y>=108&&y<138){int which=-1;for(int i=0;i<4;++i)if(x>=40+i*(bw+10)&&x<40+i*(bw+10)+bw)which=i;if(which<0)break;if(ui.performancePage){if(which==0){ui.samplingPaused=!ui.samplingPaused;if(!ui.samplingPaused){previous=captureSample();ui.deviceBaseline.reset();ui.transferHistory.clear();ui.history.push({});next=Sample::Clock::now()+std::chrono::seconds(ui.sampleSeconds);}ui.message=ui.samplingPaused?"Resource sampling paused; displayed values are frozen.":"Live sampling resumed; no interpolation across paused period.";}else if(which==1){ui.sampleSeconds=ui.sampleSeconds==1?2:ui.sampleSeconds==2?5:1;previous=captureSample();ui.deviceBaseline.reset();ui.transferHistory.clear();ui.history.push({});next=Sample::Clock::now()+std::chrono::seconds(ui.sampleSeconds);ui.message="CPU and memory sample interval: "+std::to_string(ui.sampleSeconds)+" seconds.";}else if(which==3&&ui.performanceView!=PerformanceView::Summary){ui.performanceView=PerformanceView::Summary;ui.page=0;ui.message="Resource summary. Select a metric for details.";}else navigate(which==2?GuiPage::Processes:GuiPage::Overview);dirty=true;break;}if(pageOf(ui)==GuiPage::Overview){
-                    if(which==0){navigate(GuiPage::AiRecovery,false);previewAi();}
+            if(y>=108&&y<138){int which=-1;for(int i=0;i<4;++i)if(x>=40+i*(bw+10)&&x<40+i*(bw+10)+bw)which=i;if(which<0)break;if(ui.performancePage){if(which==0){toggleMonitor();}else if(which==1){ui.sampleSeconds=ui.sampleSeconds==1?2:ui.sampleSeconds==2?5:1;resetMonitor();if(!ui.samplingPaused){ui.transferHistory.clear();ui.history.push({});rates.reset();ui.deviceRows.clear();}ui.message="Performance sample interval: "+std::to_string(ui.sampleSeconds)+" seconds.";}else if(which==3&&ui.performanceView!=PerformanceView::Summary){ui.performanceView=PerformanceView::Summary;ui.page=0;ui.message="Resource summary. Select a metric for details.";}else navigate(which==2?GuiPage::Processes:GuiPage::Overview);dirty=true;break;}if(pageOf(ui)==GuiPage::Overview){
+                    if(which==0){navigate(GuiPage::AiRecovery,false);deepDiagnosis();}
                     else if(which==1){ui.cancel();ui.cacheAction=LearningAction::Thumbnails;ui.cacheContext=contextFor(health);ui.summary=ui.cache.scan();ui.pending=ui.summary.files?1:0;ui.message=std::to_string(ui.summary.files)+" files / "+std::to_string(ui.summary.bytes)+" bytes. "+ui.summary.status+learnedAdvice(ui.cacheContext,ui.cacheAction);}
-                    else if(which==2){navigate(GuiPage::Processes);}else{navigate(GuiPage::AiRecovery);}
+                    else if(which==2){navigate(GuiPage::Processes);}else{toggleMonitor();}
                     dirty=true;break;}
-                if(ui.hubPage&&ui.aiPage){if(which==0){previewAi();}else if(which==1){ui.cancel();deepDiagnosis();}else if(which==2){ui.cancel();if(ui.job.lockAdmin())ui.message=ui.openRepairReview(false)?"Native repair review opened.":"Repair review unavailable.";else ui.message="Existing administrator session could not be locked.";}else{ui.cancel();if(ui.job.lockAdmin()){ui.repairCatalog=true;ui.repairHost.clear();}else ui.message="Existing administrator session could not be locked.";}dirty=true;break;}
+                if(ui.hubPage&&ui.aiPage){if(which==0){ui.cancel();deepDiagnosis();}else if(which==1){if(ui.adaptiveAiEnabled)previewAi();else ui.message="Online advice disabled; use Intelligent diagnosis.";}else if(which==2){ui.cancel();if(ui.job.lockAdmin())ui.message=ui.openRepairReview(false)?"Native repair review opened.":"Repair review unavailable.";else ui.message="Existing administrator session could not be locked.";}else{ui.cancel();if(ui.job.lockAdmin()){ui.repairCatalog=true;ui.repairHost.clear();}else ui.message="Existing administrator session could not be locked.";}dirty=true;break;}
                 if(ui.hubPage){if(which==0)navigate(GuiPage::SystemTools);else if(which==1)deepDiagnosis();else if(which==2){ui.cancel();ui.pending=8;ui.expires=std::chrono::steady_clock::now()+std::chrono::seconds(30);ui.message="Search public XFCE and libinput issue trackers for drag/button reports and recent public comments? No local data sent; hosts see network metadata. Results are unverified.";}else if(ui.completedPointerTrial){ui.cancel();ui.pending=12;ui.message="After repeating click, double-click, held-drag and selection tests, did the original symptom resolve? Records only your answer; no new repair. Leave unverified if unsure.";}else{try{ui.pointerReviewCancelled=false;ui.pointerReviewing=std::async(std::launch::async,[]{return reviewPointerRepair();});ui.message="Reading current XFCE settings for a reviewable trial.";}catch(...){ui.message="Pointer review worker could not start.";}}dirty=true;break;}
                 const bool wasHub=ui.hubPage||ui.performancePage;ui.hubPage=ui.performancePage=false;ui.cancel();ui.offlineTarget.reset();ui.offlineChecked.reset();ui.packagePreview=0;
                 if(which==0){if(wasHub){navigate(GuiPage::Overview);}else if(ui.backupPage){ui.backupPage=false;ui.message="Overview.";}else if(ui.tasks||ui.startupPage||ui.maintenancePage){ui.tasks=false;ui.startupPage=false;ui.maintenancePage=false;ui.toolsPage=false;ui.advancedPage=false;ui.storagePage=false;ui.trimPreview=false;ui.message="Overview.";}else{ui.cacheAction=LearningAction::Thumbnails;ui.cacheContext=contextFor(health);ui.summary=ui.cache.scan();ui.pending=ui.summary.files?1:0;ui.message=std::to_string(ui.summary.files)+" files / "+std::to_string(ui.summary.bytes)+" bytes. "+ui.summary.status+learnedAdvice(ui.cacheContext,ui.cacheAction);}}
-                if(which==1){ui.backupPage=false;if(ui.maintenancePage){if(ui.storagePage){ui.storagePage=false;ui.advancedPage=false;ui.toolsPage=false;}else if(ui.advancedPage){ui.advancedPage=false;ui.storagePage=true;ui.offlineList.clear();ui.offlineSelected.reset();ui.page=0;launch(Operation::OfflineInventory);}else if(ui.toolsPage){ui.toolsPage=false;ui.advancedPage=true;}else{ui.toolsPage=true;ui.compression=compressionEvidence();}ui.trimPreview=false;if(!ui.storagePage)ui.message=ui.advancedPage?"Network, power and logs.":ui.toolsPage?"System tools: select a reviewed action.":"Package and service controls.";}else if(ui.startupPage){if(ui.startupSelected&&ui.startup.prepare(*ui.startupSelected)){ui.pending=3;ui.message=(ui.startupSelected->disabled?"Restore ":"Move aside ")+ui.startupSelected->name+" at next login?";}else ui.message="Select a current eligible startup file.";}else if(!ui.tasks){ui.tasks=true;ui.taskFrozen=false;ui.selected.reset();ui.page=0;ui.taskSearch=false;ui.taskQuery.clear();refreshTasks(true);ui.message="Select a process to review.";}else if(taskReviewable(ui.taskRows,ui.selected,ui.taskFrozen)&&ui.process.prepare(*ui.selected)){ui.pending=2;ui.message="End PID "+std::to_string(ui.selected->pid)+" ("+safeName(ui.selected->name)+")? Save work first.";}else ui.message="Select a current owned, unprotected process. Review refused.";}
+                if(which==1){ui.backupPage=false;if(ui.maintenancePage){if(ui.storagePage){ui.storagePage=false;ui.advancedPage=false;ui.toolsPage=false;}else if(ui.advancedPage){ui.advancedPage=false;ui.storagePage=true;ui.offlineList.clear();ui.offlineSelected.reset();ui.page=0;launch(Operation::OfflineInventory);}else if(ui.toolsPage){ui.toolsPage=false;ui.advancedPage=true;}else{ui.toolsPage=true;ui.compression=compressionEvidence();}ui.trimPreview=false;if(!ui.storagePage)ui.message=ui.advancedPage?"Network, power and logs.":ui.toolsPage?"System tools: select a reviewed action.":"Package and service controls.";}else if(ui.startupPage){if(ui.startupSelected&&ui.startup.prepare(*ui.startupSelected)){ui.pending=3;ui.message=(ui.startupSelected->disabled?"Restore ":"Move aside ")+ui.startupSelected->name+" at next login?";}else ui.message="Select a current eligible startup file.";}else if(!ui.tasks){ui.tasks=true;ui.taskFrozen=ui.samplingPaused;ui.selected.reset();ui.page=0;ui.taskSearch=false;ui.taskQuery.clear();refreshTasks(true);ui.message="Select a process to review.";}else if(taskReviewable(ui.taskRows,ui.selected,ui.taskFrozen)&&ui.process.prepare(*ui.selected)){ui.pending=2;ui.message="End PID "+std::to_string(ui.selected->pid)+" ("+safeName(ui.selected->name)+")? Save work first.";}else ui.message="Select a current owned, unprotected process. Review refused.";}
                 if(which==2){ui.backupPage=false;ui.storagePage=false;ui.advancedPage=false;ui.toolsPage=false;ui.trimPreview=false;ui.maintenancePage=false;ui.tasks=false;ui.startupPage=true;ui.page=0;ui.startupSelected.reset();ui.startupList=ui.startup.scan();ui.packages=auditPackages();ui.message=ui.startupList.status;}
                 if(which==3){ui.backupPage=false;ui.storagePage=false;ui.advancedPage=false;ui.toolsPage=false;ui.trimPreview=false;ui.tasks=false;ui.startupPage=false;ui.maintenancePage=true;ui.page=0;ui.selectedService.reset();ui.services.clear();ui.serviceListFresh=false;launch(ui.serviceInventory());}dirty=true;break;
             }
-            if(ui.hubPage&&ui.aiPage){const int stepW=(width-92)/2;
-                if(GuiRect{38,167,stepW,48}.contains(x,y)){previewAi();}
-                else if(GuiRect{46+stepW,167,stepW,48}.contains(x,y)||GuiRect{46+stepW,223,stepW,48}.contains(x,y)){ui.cancel();deepDiagnosis();}
+            if(ui.hubPage&&ui.aiPage){const int stepW=(width-92)/2;const DiagnosisLayout dl{width,height,ui.reportFocus};
+                if(dl.search().contains(x,y)){ui.reportSearchEditing=true;ui.reportEditor.reset(ui.reportSearch);dirty=true;break;}
+                ui.reportSearchEditing=false;
+                if(dl.find().contains(x,y)){const auto rows=reportRows(c,ui.report,width-76);const auto found=nextReportPage(rows,ui.reportSearch,dl.rows(),ui.outputPage);if(found){ui.outputPage=*found;ui.message="Matching report page. Find next to continue.";}else ui.message="No matching text in report.";dirty=true;break;}
+                if(dl.toggle().contains(x,y)){const auto anchor=ui.outputPage*static_cast<std::size_t>(dl.rows());ui.reportFocus=!ui.reportFocus;ui.outputPage=anchor/static_cast<std::size_t>(DiagnosisLayout{width,height,ui.reportFocus}.rows());dirty=true;break;}
+                if(dl.pdf().contains(x,y)){if(pdfReportAvailable()&&!ui.busy()&&ui.aiRequest.empty()&&!ui.report.empty()){auto result=exportHealthReport(ui.report,ReportFormat::Pdf);ui.message=result.message;if(result.needsSharedConsent){ui.cancel();ui.sharedReport=ui.report;ui.sharedFormat=ReportFormat::Pdf;ui.pending=10;ui.expires=std::chrono::steady_clock::now()+std::chrono::seconds(30);ui.message="Current filesystem cannot guarantee private reports. Save this PDF here anyway? Other users may read it.";}}dirty=true;break;}
+                if(ui.reportFocus){if(dl.previous().contains(x,y)&&ui.outputPage)--ui.outputPage;else if(dl.next().contains(x,y)&&ui.outputPage<lastPage(reportRows(c,ui.report,width-76).size(),dl.rows()))++ui.outputPage;dirty=true;break;}
+                if(GuiRect{38,167,stepW,48}.contains(x,y)||GuiRect{46+stepW,223,stepW,48}.contains(x,y)){ui.cancel();deepDiagnosis();}
+                else if(GuiRect{46+stepW,167,stepW,48}.contains(x,y)){if(ui.adaptiveAiEnabled)previewAi();else ui.message="Online advice disabled; use Intelligent diagnosis.";}
                 else if(GuiRect{38,223,stepW,48}.contains(x,y)){ui.cancel();if(ui.job.lockAdmin()){ui.repairCatalog=true;ui.repairHost.clear();}else ui.message="Existing administrator session could not be locked.";}
-                else if(GuiRect{38,height-116,108,30}.contains(x,y)&&ui.outputPage)--ui.outputPage;
-                else if(GuiRect{154,height-116,108,30}.contains(x,y)&&ui.outputPage<lastPage(reportRows(c,ui.report,width-76).size(),aiReportRows(height)))++ui.outputPage;
-                else if(y>=344&&y<374){if(x>=38&&x<38+stepW){auto result=exportHealthReport(ui.report);ui.message=result.message;if(result.needsSharedConsent){ui.cancel();ui.sharedReport=ui.report;ui.pending=10;ui.expires=std::chrono::steady_clock::now()+std::chrono::seconds(30);ui.message="Current filesystem cannot guarantee private reports. Save this exact report here anyway? Other users may read it.";}}else if(x>=46+stepW&&x<46+2*stepW)navigate(GuiPage::Recovery);}
+                else if(dl.previous().contains(x,y)&&ui.outputPage)--ui.outputPage;
+                else if(dl.next().contains(x,y)&&ui.outputPage<lastPage(reportRows(c,ui.report,width-76).size(),aiReportRows(height,ui.reportFocus)))++ui.outputPage;
+                else if(GuiRect{38,304,stepW,30}.contains(x,y)&&!ui.busy()&&ui.aiRequest.empty()){ui.adaptiveAiEnabled=!ui.adaptiveAiEnabled;if(!ui.adaptiveAiEnabled)ui.aiLabAuto=false;ui.message=ui.adaptiveAiEnabled?"Adaptive AI enabled. Start AI lab or diagnosis to consent to online requests.":"Adaptive AI disabled. Local diagnosis only; any active request will finish.";}
+                else if(GuiRect{46+stepW,304,stepW,30}.contains(x,y)&&!ui.busy()&&ui.aiRequest.empty()){const bool desired=!ui.autoWebResearch;if(setAutomaticPublicResearchEnabled(desired)){ui.autoWebResearch=desired;ui.message=desired?"Automatic fixed public web queries enabled for future diagnoses; no machine data sent. Click again to disable.":"Automatic web research disabled.";}else{ui.autoWebResearch=automaticPublicResearchEnabled();ui.message="Web research preference could not be saved safely.";}}
+                else if(y>=344&&y<374&&!ui.busy()&&ui.aiRequest.empty()){const int actionW=(width-108)/4;
+                    if(GuiRect{38,344,actionW,30}.contains(x,y))ui.message=clipboard.copyReport(ui.report,ev.xbutton.time)?"Report copied. Review private details before sharing.":"Report too large or clipboard unavailable; use Save report.";
+                    else if(GuiRect{46+actionW,344,actionW,30}.contains(x,y)){const auto begin=ui.report.find("AI PROVIDER LOG ("),end=ui.report.find("END AI PROVIDER LOG");if(begin!=std::string::npos&&end!=std::string::npos&&end>begin)ui.message=clipboard.copyReport(std::string_view(ui.report).substr(begin,end-begin),ev.xbutton.time)?"AI provider log copied.":"Clipboard unavailable.";else ui.message="Run Intelligent diagnosis to generate an AI provider log.";}
+                    else if(ui.adaptiveAiEnabled&&GuiRect{62+3*actionW,344,actionW,30}.contains(x,y)){ui.cancel();if(ui.aiLabAuto){ui.aiLabAuto=false;ui.message="AI lab stopped; any active bounded request will finish. No new test calls.";}else{ui.aiRequest="qualification-ready";ui.pending=11;ui.expires=std::chrono::steady_clock::now()+std::chrono::seconds(60);ui.report=adaptiveAiStatus();ui.outputPage=0;ui.message="Enable synthetic AI qualification for up to 24 hours while this page is visible? Reviewed free providers only; no local logs. Services see your IP. Stop any time.";}}
+                    else if(GuiRect{54+2*actionW,344,actionW,30}.contains(x,y)){auto result=exportHealthReport(ui.report);ui.message=result.message;if(result.needsSharedConsent){ui.cancel();ui.sharedReport=ui.report;ui.pending=10;ui.expires=std::chrono::steady_clock::now()+std::chrono::seconds(30);ui.message="Current filesystem cannot guarantee private reports. Save this exact report here anyway? Other users may read it.";}}}
                 dirty=true;break;}
-            if(ui.hubPage){if(x>=38&&x<226&&y>=154&&y<184){ui.cancel();{try{ui.themeReviewCancelled=false;ui.themeReviewing=std::async(std::launch::async,[]{return reviewThemeRepair();});ui.message="Checking current and installed stock GTK themes...";}catch(...){ui.message="Theme review worker could not start.";}}dirty=true;break;}
+            if(ui.hubPage){if(ReportToolbar{width}.pdf().contains(x,y)){if(pdfReportAvailable()&&!ui.busy()&&ui.aiRequest.empty()&&!ui.report.empty()){auto result=exportHealthReport(ui.report,ReportFormat::Pdf);ui.message=result.message;if(result.needsSharedConsent){ui.cancel();ui.sharedReport=ui.report;ui.sharedFormat=ReportFormat::Pdf;ui.pending=10;ui.expires=std::chrono::steady_clock::now()+std::chrono::seconds(30);ui.message="Current filesystem cannot guarantee private reports. Save this PDF here anyway? Other users may read it.";}}dirty=true;break;}
+                if(x>=38&&x<226&&y>=154&&y<184){ui.cancel();{try{ui.themeReviewCancelled=false;ui.themeReviewing=std::async(std::launch::async,[]{return reviewThemeRepair();});ui.message="Checking current and installed stock GTK themes...";}catch(...){ui.message="Theme review worker could not start.";}}dirty=true;break;}
                 if(width>=680&&x>=234&&x<234+std::min(180,width-580)&&y>=154&&y<184){ui.cancel();if(!ui.job.lockAdmin()){ui.message="Existing administrator session could not be locked; inspect its outcome first.";dirty=true;break;}ui.message=ui.openRepairReview(false)?"Native repair review opened.":"Repair review unavailable or already open.";dirty=true;break;}
                 if(x>=width-338&&x<width-228&&y>=154&&y<184){
                     previewAi();
@@ -1077,11 +1213,7 @@ int main(int argc,char** argv){
                 else if(x>=38&&x<width-38&&y>=332&&y<363){ui.cancel();ui.backupField=1;ui.backupEditing=true;ui.backupEditor().cursor=ui.backupEditor().anchor=ui.backupDestination.size();}
                 else if(y>=380&&y<410&&x>=38&&x<218){ui.backupEditing=false;ui.cancel();ui.backupDigest.clear();if(c.textWidth(escapedPath(ui.backupSource))>width-92||c.textWidth(escapedPath(ui.backupDestination))>width-92)ui.message="Widen window until both full paths are visible before review.";else{ui.backupPlan=ui.backup.prepare(ui.backupSource,ui.backupDestination);ui.pending=ui.backupPlan?6:0;ui.message=ui.backupPlan?"Copy "+std::to_string(ui.backupPlan->bytes)+" bytes to the displayed NEW path? Non-ASCII bytes shown as hex escapes.":"Review refused: path, ownership, type, size or existing target.";}}
                 else if(y>=380&&y<410&&x>=230&&x<380){ui.backupEditing=false;ui.cancel();ui.backupSource.clear();ui.backupDestination.clear();for(auto& editor:ui.backupEditors)editor.reset({});ui.backupDigest.clear();ui.message="Paths cleared.";}
-                else if(y>=418&&y<448&&x>=38&&x<380){ui.backupEditing=false;ui.cancel();if(x<218)ui.openBackupReview(0);else if(x>=230)ui.openBackupReview(1);}
-                else if(y>=418&&y<448&&x>=390&&x<540){ui.backupEditing=false;ui.cancel();ui.recoveryForm.reset(RecoveryRoute::BackupImage);ui.recoveryFormVisible=true;}
-                else if(y>=456&&y<486&&x>=38&&x<380){ui.backupEditing=false;ui.cancel();if(x<218)ui.openBackupReview(2);else if(x>=230)ui.openBackupReview(3);}
-                else if(y>=494&&y<524&&x>=38&&x<218){ui.backupEditing=false;ui.cancel();ui.message=ui.desktop.launch(9)?"Timeshift opened; review exact snapshot and target there.":"Timeshift restore utility unavailable.";}
-                else if(y>=494&&y<524&&x>=230&&x<540){ui.backupEditing=false;ui.cancel();if(x<380)ui.openBackupReview(4);else if(x>=390)ui.openBackupReview(5);}
+                else if(const int action=BackupGrid{width}.hit(x,y);action>=0){ui.backupEditing=false;ui.cancel();switch(action){case 0:ui.openBackupReview(0);break;case 1:ui.openBackupReview(1);break;case 2:ui.recoveryForm.reset(RecoveryRoute::BackupImage);ui.recoveryFormVisible=true;break;case 3:ui.openBackupReview(2);break;case 4:ui.openBackupReview(3);break;case 5:ui.recoveryForm.reset(RecoveryRoute::CloudKey);ui.recoveryFormVisible=true;break;case 6:ui.message=ui.desktop.launch(9)?"Timeshift opened; review exact snapshot and target there.":"Timeshift restore utility unavailable.";break;case 7:ui.openBackupReview(4);break;case 8:ui.openBackupReview(5);break;default:break;}}
                 dirty=true;break;
             }
             if(ui.performancePage){const auto view=metricHit(width,x,y,ui.performanceView);if(view!=ui.performanceView){ui.performanceView=view;ui.page=0;ui.message=view==PerformanceView::Summary?"Resource summary":"Resource detail. Select the same card to return to summary.";}else if(y>=height-135&&y<height-105){if(x>=38&&x<138&&ui.page)--ui.page;else if(x>=150&&x<250&&ui.page+1<detailCount(ui,rates,width,height))++ui.page;}dirty=true;break;}
@@ -1104,40 +1236,64 @@ int main(int argc,char** argv){
                     case 10:launch(Operation::JournalErrors);break;case 11:launch(Operation::DiagnoseJournal);break;case 12:review(Operation::FirewallStatus);break;case 13:launch(Operation::TimerStatus);break;
                     case 14:ui.advancedPage=false;ui.toolsPage=false;ui.storagePage=true;ui.offlineList.clear();ui.offlineSelected.reset();ui.offlineChecked.reset();ui.page=0;launch(Operation::OfflineInventory);break;default:break;}}
                 dirty=true;break;}
-            if(ui.toolsPage){const ToolGrid grid{width,ui.toolGroup};for(int i=0;i<3;++i)if(grid.tab(i).contains(x,y)){ui.toolGroup=i;ui.outputPage=0;break;}const int index=grid.hit(x,y);
+            if(ui.toolsPage){const ToolGrid grid{width,ui.toolGroup};for(int i=0;i<5;++i)if(grid.tab(i).contains(x,y)){ui.toolGroup=i;ui.outputPage=0;break;}const int index=grid.hit(x,y);
                 if(index>=0){ui.cancel();if(index!=11&&index!=13)ui.packagePreview=0;switch(index){
                     case 0:review(Operation::CheckPackages);break;case 1:review(Operation::ConfigurePackages);break;case 2:review(Operation::PreviewUpgrade);break;
                     case 3:ui.trimPreview=false;launch(Operation::DiskInventory);break;case 4:review(Operation::PreviewTrim);break;case 5:review(routineAction(Operation::TrimRoot,ui.trimPreview&&std::chrono::steady_clock::now()<=ui.trimExpires));break;
                     case 6:ui.trimPreview=false;launch(Operation::FailedServices);break;case 7:review(Operation::EnableCompression);break;case 8:review(Operation::DisableCompression);break;
                     case 9:{ui.trimPreview=false;if(storageMaintenanceHold()){ui.message="Storage recovery hold: optimization deferred.";break;}if(getuid()==0||getuid()!=geteuid()){ui.message="Use an ordinary desktop account.";break;}auto r=trimOwnMemory();const auto state=r.supported&&r.before&&r.after?(r.released&&*r.after<*r.before?LearningResult::Applied:LearningResult::NoEffect):LearningResult::Failure;const bool saved=rememberOutcome({contextFor(health),LearningAction::OwnMemory,state,0,r.before&&r.after?r.before:std::nullopt,r.before&&r.after?r.after:std::nullopt});ui.message=r.supported&&r.before&&r.after?"Own RSS: "+std::to_string(*r.before)+" -> "+std::to_string(*r.after)+" KiB (not system-wide)":"Own memory measurement unavailable.";if(!saved)ui.message+=" History not saved.";break;}
                     case 10:ui.trimPreview=false;ui.compression=compressionEvidence();health=collectHealth();ui.message="Evidence refreshed.";break;
-                    case 11:review(routineAction(Operation::ApplyUpgrade,ui.packagePreview==1&&std::chrono::steady_clock::now()<=ui.packageExpires));break;case 12:review(Operation::PreviewRepair);break;case 13:review(routineAction(Operation::ApplyRepair,ui.packagePreview==2&&std::chrono::steady_clock::now()<=ui.packageExpires));break;case 14:ui.toolsPage=false;ui.advancedPage=true;ui.trimPreview=false;ui.message="Network, power and logs.";break;case 15:launch(Operation::CompositorStatus);break;case 16:review(Operation::CompositorEnable);break;case 17:review(Operation::CompositorDisable);break;case 18:launch(Operation::TrimTimerStatus);break;case 19:review(Operation::TrimTimerEnable);break;case 20:review(Operation::TrimTimerDisable);break;default:break;}}
+                    case 11:review(routineAction(Operation::ApplyUpgrade,ui.packagePreview==1&&std::chrono::steady_clock::now()<=ui.packageExpires));break;case 12:review(Operation::PreviewRepair);break;case 13:review(routineAction(Operation::ApplyRepair,ui.packagePreview==2&&std::chrono::steady_clock::now()<=ui.packageExpires));break;case 14:ui.toolsPage=false;ui.advancedPage=true;ui.trimPreview=false;ui.message="Network, power and logs.";break;case 15:launch(Operation::CompositorStatus);break;case 16:review(Operation::CompositorEnable);break;case 17:review(Operation::CompositorDisable);break;case 18:launch(Operation::TrimTimerStatus);break;case 19:review(Operation::TrimTimerEnable);break;case 20:review(Operation::TrimTimerDisable);break;case 35:ui.message=ui.desktop.launchCacheCleaner()?"BleachBit opened as ordinary user. Preview exact cleaners; review before deleting.":"BleachBit unavailable; install the distribution package if desired.";break;case 29:case 30:ui.message=ui.desktop.launchSoftware(index==29)?"Distribution software manager opened; review and authorize changes there.":"Distribution software manager unavailable. Install Synaptic or Mint Software Manager through your trusted distribution.";break;case 33:ui.technologyChoice=0;ui.technologyPath.clear();ui.technologyEditor.reset(ui.technologyPath);ui.applicationForm=true;ui.technologyFormVisible=true;break;case 31:case 32:case 34:{navigate(GuiPage::Reports,false);try{ui.deepReading=std::async(std::launch::async,[index]{return index==31?applicationInventory():index==32?applicationDependencyReview():selfApplicationLeftovers();});ui.report="Collecting application-management evidence...\n";ui.message="Read-only package review.";}catch(...){ui.message="Application review unavailable.";}break;}case 28:{navigate(GuiPage::Reports,false);try{ui.deepReading=std::async(std::launch::async,[]{auto r=technologyOperation({"lynis-audit","REVIEW"});return r.report;});ui.report="Running restricted local Lynis audit...\n";ui.message="Ordinary-user audit; sockets restricted.";}catch(...){ui.message="Audit unavailable.";}break;}case 27:ui.applicationForm=false;ui.technologyChoice=0;ui.technologyPath.clear();ui.technologyEditor.reset(ui.technologyPath);ui.technologyFormVisible=true;break;case 26:ui.technologyChoice=0;ui.technologyManager=true;ui.technologyFormVisible=true;break;case 21:case 22:case 23:case 24:case 25:{const std::string group=std::array<const char*,6>{"inventory","performance","storage","security","cleanup","packages"}[index-21];navigate(GuiPage::Reports,false);try{ui.deepReading=std::async(std::launch::async,[group]{return technologyReport(group);});ui.report="Collecting local open-source tool evidence...\n";ui.message="Read-only technology inspection running.";}catch(...){ui.message="Technology inspection unavailable.";}break;}default:break;}}
                 dirty=true;break;}
             if(ui.maintenancePage){const int mw=(width-100)/3;int col=-1;for(int i=0;i<3;++i)if(x>=38+i*(mw+8)&&x<38+i*(mw+8)+mw)col=i;
                 if(col>=0&&y>=188&&y<218){ui.cancel();if(col==0)launch(Operation::Audit);else if(col==1)review(Operation::PreviewClean);else review(Operation::Refresh);}
                 else if(col>=0&&y>=225&&y<255){if(col==0)review(routineAction(Operation::Clean,ui.cleanPreview&&std::chrono::steady_clock::now()<=ui.previewExpires));else if(ui.serviceListFresh&&std::chrono::steady_clock::now()<=ui.serviceExpires&&ui.selectedService)review(ui.systemServices?(col==1?Operation::StartSystemService:Operation::StopSystemService):(col==1?Operation::StartService:Operation::StopService),ui.selectedService->name);else ui.message="Refresh services and select a current row.";}
                 else if(x>=width-162&&x<width-38&&y>=153&&y<183){ui.cancel();ui.failedServicesOnly=!ui.failedServicesOnly;ui.services.clear();ui.serviceListFresh=false;ui.selectedService.reset();ui.page=0;launch(ui.serviceInventory());}
-                else if(x>=32&&x<width-32&&y>=282&&y<392){ui.cancel();auto i=ui.page*5+static_cast<std::size_t>((y-282)/22);if(i<ui.services.size()){ui.selectedService=ui.services[i];ui.message="Selected "+ui.selectedService->name;}}
-                else if(y>=395&&y<425){ui.cancel();if(x>=524&&x<624){if(ui.serviceListFresh&&std::chrono::steady_clock::now()<=ui.serviceExpires&&ui.selectedService){const auto unit=ui.selectedService->name;const bool system=ui.systemServices;try{ui.serviceReading=std::async(std::launch::async,[unit,system]{return selectedServiceEvidence(system,unit);});ui.message="Reading selected unit state and journal; no changes.";}catch(...){ui.message="Evidence worker could not start.";}}else ui.message="Refresh services and select a current row.";}else if(x>=402&&x<514){if(ui.serviceListFresh&&std::chrono::steady_clock::now()<=ui.serviceExpires&&ui.selectedService)review(ui.systemServices?Operation::RestartSystemService:Operation::RestartUserService,ui.selectedService->name);else ui.message="Refresh services and select a current row.";}
-                    else{ui.selectedService.reset();if(x>=38&&x<138&&ui.page)--ui.page;else if(x>=150&&x<250&&(ui.page+1)*5<ui.services.size())++ui.page;else if(x>=262&&x<390){ui.systemServices=!ui.systemServices;ui.services.clear();ui.serviceListFresh=false;ui.page=0;launch(ui.serviceInventory());}}}
+                else {const MaintenanceLayout ml{width,height};const auto n=static_cast<std::size_t>(ml.rows());int action=-1;
+                    for(int i=0;i<5;++i)if(ml.action(i).contains(x,y))action=i;
+                    if(action>=0){ui.cancel();if(action==4){if(ui.serviceListFresh&&std::chrono::steady_clock::now()<=ui.serviceExpires&&ui.selectedService){const auto unit=ui.selectedService->name;const bool system=ui.systemServices;try{ui.serviceReading=std::async(std::launch::async,[unit,system]{return selectedServiceEvidence(system,unit);});ui.message="Reading selected unit state and journal; no changes.";}catch(...){ui.message="Evidence worker could not start.";}}else ui.message="Refresh services and select a current row.";}
+                    else if(action==3){if(ui.serviceListFresh&&std::chrono::steady_clock::now()<=ui.serviceExpires&&ui.selectedService)review(ui.systemServices?Operation::RestartSystemService:Operation::RestartUserService,ui.selectedService->name);else ui.message="Refresh services and select a current row.";}
+                    else{ui.selectedService.reset();if(action==0&&ui.page)--ui.page;else if(action==1&&ui.page<lastPage(ui.services.size(),n))++ui.page;else if(action==2){ui.systemServices=!ui.systemServices;ui.services.clear();ui.serviceListFresh=false;ui.page=0;launch(ui.serviceInventory());}}}
+                    else if(ml.consoleAction(0).contains(x,y)){if(ui.outputPage)--ui.outputPage;}
+                    else if(ml.consoleAction(1).contains(x,y)){if(ui.outputPage<lastPage(commandDisplayRows(c,ui.output,ml.output().w-28).size(),ml.outputRows()))++ui.outputPage;}
+                    else if(ml.consoleAction(2).contains(x,y)){std::string text;for(const auto& line:ui.output){text+=line;text+='\n';}ui.message=clipboard.copyReport(text,ev.xbutton.time)?"Output copied. Review private details before sharing.":"Output unavailable or exceeds clipboard limit.";}
+                    else for(std::size_t i=0;i<n;++i)if(ml.row(static_cast<int>(i)).contains(x,y)){ui.cancel();const auto k=ui.page*n+i;if(k<ui.services.size()){ui.selectedService=ui.services[k];ui.message="Selected "+ui.selectedService->name;}break;}}
                 dirty=true;break;}
-            if(ui.startupPage&&x>=30&&x<width-30){if(y>=208&&y<428){auto i=ui.page*10+static_cast<std::size_t>((y-208)/22);if(i<ui.startupList.entries.size()){ui.cancel();ui.startupSelected=ui.startupList.entries[i];ui.message="Selected "+ui.startupSelected->name;}}else if(y>=437&&y<467){ui.cancel();ui.startupSelected.reset();if(x>=40&&x<140&&ui.page)--ui.page;else if(x>=150&&x<250&&(ui.page+1)*10<ui.startupList.entries.size())++ui.page;}
+            if(ui.startupPage&&x>=30&&x<width-30){const WorkspaceTable list{height,232};if(y>=list.top&&y<list.end()){auto i=ui.page*list.rows()+static_cast<std::size_t>((y-list.top)/list.rowHeight);if(i<ui.startupList.entries.size()){ui.cancel();ui.startupSelected=ui.startupList.entries[i];ui.message="Selected "+ui.startupSelected->name;}}else if(y>=list.footer()&&y<list.footer()+30){ui.cancel();ui.startupSelected.reset();if(x>=40&&x<140&&ui.page)--ui.page;else if(x>=150&&x<250&&(ui.page+1)*static_cast<std::size_t>(list.rows())<ui.startupList.entries.size())++ui.page;}
                 dirty=true;break;}
-            if(ui.tasks&&x>=30&&x<width-30){if(auto sort=TaskColumns{width}.sortHit(x,y)){ui.cancel();ui.selected.reset();ui.page=0;ui.taskSort=*sort;ui.taskRows=filterTasks(ui.taskModel,ui.taskQuery,ui.taskSort);ui.message="Process table sorted. Select a process to review.";dirty=true;break;}
+            if(ui.tasks&&x>=30&&x<width-30){const WorkspaceTable list{height,226};if(auto sort=TaskColumns{width}.sortHit(x,y)){ui.cancel();ui.selected.reset();ui.page=0;ui.taskSort=*sort;ui.taskRows=filterTasks(ui.taskModel,ui.taskQuery,ui.taskSort);ui.message="Process table sorted. Select a process to review.";dirty=true;break;}
             if(y>=164&&y<194){ui.cancel();ui.selected.reset();ui.page=0;if(x>=38&&x<160){ui.taskSort=static_cast<TaskSort>((static_cast<unsigned>(ui.taskSort)+1)%5);}else if(x>=170&&x<270){ui.taskSearch=!ui.taskSearch;ui.taskEditor.reset(ui.taskQuery);ui.message=ui.taskSearch?"Type name, PID or pid:123 for exact PID; Enter finishes.":"Search retained. Clear removes the filter.";}else if(x>=width-112&&x<width-38){ui.taskQuery.clear();ui.taskSearch=false;ui.taskEditor.reset(ui.taskQuery);ui.message="Search cleared.";}ui.taskRows=filterTasks(ui.taskModel,ui.taskQuery,ui.taskSort);dirty=true;break;}
-            if(y>=226&&y<446){auto i=ui.page*10+static_cast<std::size_t>((y-226)/22);ui.cancel();ui.selected.reset();ui.taskSearch=false;if(i<ui.taskRows.size()&&!ui.taskRows[i].contextOnly&&ui.taskRows[i].process.startTicks){ui.selected=ui.taskRows[i].process;ui.message="Selected PID "+std::to_string(ui.selected->pid)+(ui.taskFrozen?". Paused; resume to review.":". Review end task to continue.");}else ui.message="No actionable process selected.";}
-            else if(y>=457&&y<487){ui.cancel();if(x>=width-152&&x<width-38){ui.taskFrozen=!ui.taskFrozen;ui.selected.reset();if(!ui.taskFrozen)refreshTasks(true);ui.message=ui.taskFrozen?"Process list paused. Review disabled until resumed.":"Live process list resumed. Select a process to review.";}else{ui.selected.reset();if(x>=40&&x<140&&ui.page) --ui.page;else if(x>=150&&x<250&&(ui.page+1)*10<ui.taskRows.size())++ui.page;ui.message="Select a process to review.";}}
+            if(y>=list.top&&y<list.end()){auto i=ui.page*list.rows()+static_cast<std::size_t>((y-list.top)/list.rowHeight);ui.cancel();ui.selected.reset();ui.taskSearch=false;if(i<ui.taskRows.size()&&!ui.taskRows[i].contextOnly&&ui.taskRows[i].process.startTicks){ui.selected=ui.taskRows[i].process;ui.message="Selected PID "+std::to_string(ui.selected->pid)+(ui.taskFrozen?". Paused; resume to review.":". Review end task to continue.");}else ui.message="No actionable process selected.";}
+            else if(y>=list.footer()&&y<list.footer()+30){ui.cancel();if(x>=width-152&&x<width-38){if(ui.samplingPaused){toggleMonitor();ui.taskFrozen=false;}else ui.taskFrozen=!ui.taskFrozen;resetMonitor();ui.selected.reset();if(!ui.taskFrozen)refreshTasks(true);ui.message=ui.taskFrozen?"Process list paused. Review disabled until resumed.":"Live process list resumed. Select a process to review.";}else{ui.selected.reset();if(x>=40&&x<140&&ui.page) --ui.page;else if(x>=150&&x<250&&(ui.page+1)*static_cast<std::size_t>(list.rows())<ui.taskRows.size())++ui.page;ui.message="Select a process to review.";}}
             dirty=true;}break;}
             case KeyPress:{auto key=XLookupKeysym(&ev.xkey,0);
-            if(ui.recoveryFormVisible){if(key==XK_Escape||((ev.xkey.state&ControlMask)&&key==XK_l))ui.closeRecoveryForm();else if(key==XK_Tab||key==XK_ISO_Left_Tab){const auto n=ui.recoveryForm.count();if(n)ui.recoveryForm.selected=(ui.recoveryForm.selected+n+((ev.xkey.state&ShiftMask)?n-1:1))%n;}else if(key==XK_BackSpace)ui.recoveryForm.erase();else if(!(ev.xkey.state&(ControlMask|Mod1Mask)))ui.recoveryForm.append(typedText(ev.xkey));c.frameReady=false;dirty=true;break;}
+            const bool modal=ui.technologyFormVisible||ui.recoveryFormVisible||ui.repairCatalog||ui.reviewVisible;
+            if(modal&&c.frameReady&&(key==XK_Tab||key==XK_ISO_Left_Tab)){
+                c.focus=nextGuiFocus(c.focus,static_cast<int>(c.targets.size()),(ev.xkey.state&ShiftMask)||key==XK_ISO_Left_Tab);
+                if(ui.recoveryFormVisible){for(std::size_t i=0;i<ui.recoveryForm.count();++i)if(c.focusLabel()=="Input: "+std::to_string(i))ui.recoveryForm.selected=i;}
+                dirty=true;break;
+            }
+            if(modal&&!c.modalField()&&(key==XK_Return||key==XK_KP_Enter||key==XK_space)){
+                if(c.frameReady&&c.focus>=0&&static_cast<std::size_t>(c.focus)<c.targets.size()&&!(ev.xkey.state&(ControlMask|Mod1Mask))){const auto r=c.targets[static_cast<std::size_t>(c.focus)];XEvent click{};click.xbutton.type=ButtonPress;click.xbutton.display=d;click.xbutton.window=w;click.xbutton.button=Button1;click.xbutton.x=physicalPixels(r.x+r.w/2,activeScale);click.xbutton.y=physicalPixels(r.y+r.h/2,activeScale);XPutBackEvent(d,&click);}break;
+            }
+            // A focused action is not a text field. Escape, lock and page keys retain their original meaning.
+            if(modal&&!c.modalField()&&key!=XK_Escape&&key!=XK_Page_Up&&key!=XK_Page_Down&&!((ev.xkey.state&ControlMask)&&key==XK_l))break;
+            if(ui.technologyFormVisible){if(key==XK_Escape||((ev.xkey.state&ControlMask)&&key==XK_l))ui.closeTechnologyForm();else if(!(ev.xkey.state&ControlMask)||key==XK_a)editKey(ui.technologyEditor,ui.technologyPath,key,ev.xkey,ui.applicationForm?128:4096);c.frameReady=false;dirty=true;break;}
+            if(ui.recoveryFormVisible){if(key==XK_Escape||((ev.xkey.state&ControlMask)&&key==XK_l))ui.closeRecoveryForm();else if(key==XK_Tab||key==XK_ISO_Left_Tab){}else if(key==XK_BackSpace)ui.recoveryForm.erase();else if(!(ev.xkey.state&(ControlMask|Mod1Mask)))ui.recoveryForm.append(typedText(ev.xkey));c.frameReady=false;dirty=true;break;}
             if(ui.repairCatalog){if(key==XK_Escape||((ev.xkey.state&ControlMask)&&key==XK_l)){ui.repairCatalog=false;ui.repairHost.clear();}else if(key==XK_BackSpace&&!ui.repairHost.empty())ui.repairHost.pop_back();else if(!(ev.xkey.state&(ControlMask|Mod1Mask))){auto t=typedText(ev.xkey);if(t.size()<=128-ui.repairHost.size()&&std::all_of(t.begin(),t.end(),[](unsigned char ch){return (ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')||ch=='.'||ch=='-';}))ui.repairHost+=t;}c.frameReady=false;dirty=true;break;}
             if(ui.hubPage&&!ui.busy()&&!ui.pending&&!ui.palette.active()&&!ui.reviewVisible&&(ev.xkey.state&ControlMask)&&key==XK_r){ui.cancel();if(ui.job.lockAdmin()){ui.repairCatalog=true;ui.repairHost.clear();}else ui.message="Existing administrator session could not be locked.";c.frameReady=false;dirty=true;break;}
-            if(ui.reviewVisible){if(key==XK_Escape||((ev.xkey.state&ControlMask)&&key==XK_l)){if(ui.repairReview.active())ui.repairReview.cancel();else{ui.report=ui.reviewView.transcript;ui.outputPage=0;ui.reviewVisible=false;}}else if(key==XK_Page_Up&&ui.reviewPage)--ui.reviewPage;else if(key==XK_Page_Down&&ui.reviewPage+1<ui.reviewPages)++ui.reviewPage;else if(ui.reviewView.waiting&&c.frameReady){if(key==XK_Return||key==XK_KP_Enter)ui.submitReview();else if(key==XK_BackSpace&&!ui.reviewAnswer.empty())ui.reviewAnswer.pop_back();else if(!(ev.xkey.state&(ControlMask|Mod1Mask))){auto t=typedText(ev.xkey);if(t.size()<=64-ui.reviewAnswer.size()&&std::all_of(t.begin(),t.end(),[](unsigned char ch){return ch>=32&&ch<=126;}))ui.reviewAnswer+=t;}}c.frameReady=false;dirty=true;break;}
+            if(ui.reviewVisible){if(key==XK_Escape||((ev.xkey.state&ControlMask)&&key==XK_l)){if(ui.repairReview.active())ui.repairReview.cancel();else{ui.report=ui.reviewView.transcript;ui.outputPage=0;ui.reviewVisible=false;}}else if(key==XK_Page_Up&&ui.reviewPage)--ui.reviewPage;else if(key==XK_Page_Down&&ui.reviewPage+1<ui.reviewPages)++ui.reviewPage;else if(ui.reviewView.waiting&&c.frameReady){if(key==XK_Return||key==XK_KP_Enter){}else if(key==XK_BackSpace&&!ui.reviewAnswer.empty())ui.reviewAnswer.pop_back();else if(!(ev.xkey.state&(ControlMask|Mod1Mask))){auto t=typedText(ev.xkey);if(t.size()<=64-ui.reviewAnswer.size()&&std::all_of(t.begin(),t.end(),[](unsigned char ch){return ch>=32&&ch<=126;}))ui.reviewAnswer+=t;}}c.frameReady=false;dirty=true;break;}
 
             // A lock request is permitted even during an in-flight action. It
             // revokes authorization at completion, without cancelling mutation.
             if((ev.xkey.state&ControlMask)&&key==XK_l){ui.requestAdminLock();dirty=true;break;}
-            if(ui.busy()){ui.palette.close();if(!ui.pending&&(key==XK_Page_Up||key==XK_Page_Down)&&(ui.hubPage||ui.maintenancePage)){const auto count=ui.hubPage?reportRows(c,ui.report,GuiLayout(width).content-76).size():ui.output.size();const auto rows=ui.hubPage?static_cast<unsigned>(ui.aiPage?aiReportRows(height):6):static_cast<unsigned>(ui.toolsPage?toolOutputRows(GuiLayout(width).content,height,ui.toolGroup):5);if(key==XK_Page_Up&&ui.outputPage)--ui.outputPage;else if(key==XK_Page_Down&&ui.outputPage<lastPage(count,rows))++ui.outputPage;dirty=true;break;}if(key==XK_q){ui.message="Operation in progress; close after it finishes.";dirty=true;}break;}
+            if(ui.hubPage&&ui.aiPage&&ui.reportSearchEditing&&!ui.pending&&!ui.busy()){
+                if(key==XK_Escape||key==XK_Tab||key==XK_ISO_Left_Tab){ui.reportSearchEditing=false;}
+                else if(key==XK_Return||key==XK_KP_Enter){ui.reportSearchEditing=false;const auto cw=GuiLayout(width).content;const auto rows=reportRows(c,ui.report,cw-76);auto page=nextReportPage(rows,ui.reportSearch,aiReportRows(height,ui.reportFocus),ui.outputPage,true);if(page){ui.outputPage=*page;ui.message="Matching report page. Find next to continue.";}else ui.message="No matching text in report.";}
+                else editKey(ui.reportEditor,ui.reportSearch,key,ev.xkey,128);
+                c.frameReady=false;dirty=true;break;
+            }
+            if(ui.busy()){ui.palette.close();if(!ui.pending&&(key==XK_Page_Up||key==XK_Page_Down)&&(ui.hubPage||ui.maintenancePage)){const int cw=GuiLayout(width).content;const MaintenanceLayout ml{cw,height};const auto count=ui.hubPage?reportRows(c,ui.report,cw-76).size():ui.toolsPage?ui.output.size():commandDisplayRows(c,ui.output,ui.advancedPage?cw-76:ml.output().w-28).size();const auto rows=ui.hubPage?static_cast<unsigned>(ui.aiPage?aiReportRows(height,ui.reportFocus):desktopReportRows(height)):static_cast<unsigned>(ui.toolsPage?toolOutputRows(cw,height,ui.toolGroup):ui.advancedPage?networkOutputRows(height):ml.outputRows());if(key==XK_Page_Up&&ui.outputPage)--ui.outputPage;else if(key==XK_Page_Down&&ui.outputPage<lastPage(count,rows))++ui.outputPage;dirty=true;break;}if(key==XK_q){ui.message="Operation in progress; close after it finishes.";dirty=true;}break;}
             const bool shortcut=(ev.xkey.state&ControlMask)&&!(ev.xkey.state&Mod1Mask)&&(key==XK_k||key==XK_f);
             if(ui.palette.active()){
                 if(ui.pending||shortcut||key==XK_Escape)ui.palette.close();
@@ -1158,10 +1314,10 @@ int main(int argc,char** argv){
             if(ui.pending&&key!=XK_Escape)break;
             if(ui.tasks&&!ui.taskSearch&&!ui.pending&&!(ev.xkey.state&(ControlMask|Mod1Mask|ShiftMask))&&(key==XK_Up||key==XK_Down||key==XK_Page_Up||key==XK_Page_Down||key==XK_Home||key==XK_End)){
                 const auto move=key==XK_Up?TaskMove::Up:key==XK_Down?TaskMove::Down:key==XK_Page_Up?TaskMove::PageUp:key==XK_Page_Down?TaskMove::PageDown:key==XK_Home?TaskMove::First:TaskMove::Last;
-                const auto cursor=moveTaskCursor(ui.taskRows,ui.selected,ui.page,move);ui.selected=cursor.selection;ui.page=cursor.page;c.focus=-1;ui.message=ui.selected?"Selected PID "+std::to_string(ui.selected->pid)+(ui.taskFrozen?". Paused; resume to review.":". Review end task separately."):"No matching actionable process.";dirty=true;break;
+                const auto cursor=moveTaskCursor(ui.taskRows,ui.selected,ui.page,move,WorkspaceTable{height,226}.rows());ui.selected=cursor.selection;ui.page=cursor.page;c.focus=-1;ui.message=ui.selected?"Selected PID "+std::to_string(ui.selected->pid)+(ui.taskFrozen?". Paused; resume to review.":". Review end task separately."):"No matching actionable process.";dirty=true;break;
             }
             c.focus=-1;
-            if(ui.tasks&&ui.taskSearch&&!ui.pending){if(key==XK_Return||key==XK_Escape||key==XK_Tab||key==XK_ISO_Left_Tab){ui.taskSearch=false;c.restoreFocus("Search",false);}else editKey(ui.taskEditor,ui.taskQuery,key,ev.xkey,128);ui.selected.reset();ui.page=0;ui.taskRows=filterTasks(ui.taskModel,ui.taskQuery,ui.taskSort);dirty=true;break;}if(ui.backupPage&&ui.backupEditing){ui.cancel();if(key==XK_Escape||key==XK_Return||key==XK_Tab||key==XK_ISO_Left_Tab){ui.backupEditing=false;c.restoreFocus(ui.backupField?"New destination absolute path":"Source absolute path",false);ui.message="Path editing finished. Tab to review or edit another field.";dirty=true;break;}else{auto& field=ui.backupField?ui.backupDestination:ui.backupSource;editKey(ui.backupEditor(),field,key,ev.xkey,240);}ui.message="Edit paths, then Review copy.";dirty=true;break;}if(ui.hubPage&&key==XK_Page_Down){if((ui.outputPage+1)*static_cast<std::size_t>(ui.aiPage?aiReportRows(height):6)<reportRows(c,ui.report,GuiLayout(width).content-76).size())++ui.outputPage;dirty=true;break;}if(ui.hubPage&&key==XK_Page_Up){if(ui.outputPage)--ui.outputPage;dirty=true;break;}if(ui.maintenancePage&&key==XK_Page_Down){if((ui.outputPage+1)*static_cast<std::size_t>(ui.toolsPage?toolOutputRows(GuiLayout(width).content,height,ui.toolGroup):5)<ui.output.size())++ui.outputPage;dirty=true;break;}if(ui.maintenancePage&&key==XK_Page_Up){if(ui.outputPage)--ui.outputPage;dirty=true;break;}if(key==XK_Escape&&ui.pending){c.frameReady=false;ui.cancel();ui.offlineTarget.reset();ui.offlineChecked.reset();ui.packagePreview=0;ui.trimPreview=false;ui.cleanPreview=false;ui.message="Review cancelled. No further changes made.";dirty=true;}else if(key==XK_Escape){ui.message="No pending review. Use the window close button to exit.";dirty=true;}else if(key==XK_q){if(ui.closeAllowed())running=false;else{ui.message="Operation in progress; close after it finishes.";dirty=true;}}else if(key==XK_r){ui.cancel();ui.offlineTarget.reset();ui.offlineChecked.reset();ui.packagePreview=0;ui.trimPreview=false;ui.cleanPreview=false;if(ui.startupPage){ui.startupList=ui.startup.scan();ui.packages=auditPackages();ui.startupSelected.reset();}ui.selected.reset();ui.page=0;health=collectHealth();if(ui.tasks){ui.taskFrozen=false;refreshTasks(true);}else inventory=inspect(256);ui.message="Evidence refreshed. Pending action cancelled.";dirty=true;}break;}default:break;}}
+            if(ui.tasks&&ui.taskSearch&&!ui.pending){if(key==XK_Return||key==XK_Escape||key==XK_Tab||key==XK_ISO_Left_Tab){ui.taskSearch=false;c.restoreFocus("Search",false);}else editKey(ui.taskEditor,ui.taskQuery,key,ev.xkey,128);ui.selected.reset();ui.page=0;ui.taskRows=filterTasks(ui.taskModel,ui.taskQuery,ui.taskSort);dirty=true;break;}if(ui.backupPage&&ui.backupEditing){ui.cancel();if(key==XK_Escape||key==XK_Return||key==XK_Tab||key==XK_ISO_Left_Tab){ui.backupEditing=false;c.restoreFocus(ui.backupField?"New destination absolute path":"Source absolute path",false);ui.message="Path editing finished. Tab to review or edit another field.";dirty=true;break;}else{auto& field=ui.backupField?ui.backupDestination:ui.backupSource;editKey(ui.backupEditor(),field,key,ev.xkey,240);}ui.message="Edit paths, then Review copy.";dirty=true;break;}if(ui.hubPage&&key==XK_Page_Down){if((ui.outputPage+1)*static_cast<std::size_t>(ui.aiPage?aiReportRows(height,ui.reportFocus):desktopReportRows(height))<reportRows(c,ui.report,GuiLayout(width).content-76).size())++ui.outputPage;dirty=true;break;}if(ui.hubPage&&key==XK_Page_Up){if(ui.outputPage)--ui.outputPage;dirty=true;break;}if(ui.maintenancePage&&key==XK_Page_Down){const int cw=GuiLayout(width).content;const MaintenanceLayout ml{cw,height};const auto count=ui.toolsPage?ui.output.size():commandDisplayRows(c,ui.output,ui.advancedPage?cw-76:ml.output().w-28).size();if(ui.outputPage<lastPage(count,ui.toolsPage?toolOutputRows(cw,height,ui.toolGroup):ui.advancedPage?networkOutputRows(height):ml.outputRows()))++ui.outputPage;dirty=true;break;}if(ui.maintenancePage&&key==XK_Page_Up){if(ui.outputPage)--ui.outputPage;dirty=true;break;}if(key==XK_Escape&&ui.pending){c.frameReady=false;ui.cancel();ui.offlineTarget.reset();ui.offlineChecked.reset();ui.packagePreview=0;ui.trimPreview=false;ui.cleanPreview=false;ui.message="Review cancelled. No further changes made.";dirty=true;}else if(key==XK_Escape){ui.message="No pending review. Use the window close button to exit.";dirty=true;}else if(key==XK_q){if(ui.closeAllowed())running=false;else{ui.message="Operation in progress; close after it finishes.";dirty=true;}}else if(key==XK_r){ui.cancel();ui.offlineTarget.reset();ui.offlineChecked.reset();ui.packagePreview=0;ui.trimPreview=false;ui.cleanPreview=false;if(ui.startupPage){ui.startupList=ui.startup.scan();ui.packages=auditPackages();ui.startupSelected.reset();}ui.selected.reset();ui.page=0;health=collectHealth();if(ui.tasks){ui.taskFrozen=ui.samplingPaused;refreshTasks(true);}else inventory=inspect(256);ui.message="Evidence refreshed. Pending action cancelled.";dirty=true;}break;}default:break;}}
 #if defined(SYSPULSE_GUI_CAIRO)
         if(displayRefresh&&!ui.busy()){displayRefresh=false;const bool pending=ui.pending!=0;adjustDisplay(false);if(pending&&!ui.pending)ui.message="Review cancelled after display change. Review again.";}
 #endif
@@ -1169,27 +1325,45 @@ int main(int argc,char** argv){
         if(!smoke&&!ui.reviewVisible&&!ui.repairCatalog&&!ui.updateChecking.valid()&&ui.updateSchedule.due(now,ui.autoUpdates,mapped,!ui.busy()&&!ui.pending&&!ui.palette.active())){
             ui.autoUpdates=automaticUpdateEnabled();if(ui.autoUpdates)checkUpdates(true);else dirty=true;
         }
-        if(mapped&&!ui.samplingPaused&&(pageOf(ui)==GuiPage::Overview||pageOf(ui)==GuiPage::Performance)&&!ui.busy()&&!ui.pending){if(now-lastDevice>=std::chrono::seconds(std::max(2,ui.sampleSeconds))){auto sample=captureDevices();if(!ui.deviceBaseline)ui.deviceRows.clear();if(ui.deviceBaseline){auto measured=deviceRates(*ui.deviceBaseline,sample);ui.deviceRows=measured?std::move(*measured):std::vector<DeviceRate>{};
-            ui.deviceRows.erase(std::remove_if(ui.deviceRows.begin(),ui.deviceRows.end(),[](const DeviceRate& r){return r.kind==DeviceKind::Disk&&(r.name.rfind("loop",0)==0||r.name.rfind("ram",0)==0);}),ui.deviceRows.end());
-            std::sort(ui.deviceRows.begin(),ui.deviceRows.end(),[](const DeviceRate& a,const DeviceRate& b){if(a.kind!=b.kind)return a.kind<b.kind;return a.name<b.name;});}ui.transferHistory.sample(sample,ui.deviceRows);ui.deviceBaseline=std::move(sample);lastDevice=now;dirty=true;}}
-        else if(!mapped||(pageOf(ui)!=GuiPage::Overview&&pageOf(ui)!=GuiPage::Performance)){ui.deviceBaseline.reset();ui.deviceRows.clear();ui.transferHistory.clear();}
-        if(mapped&&ui.tasks&&!ui.taskFrozen&&!ui.pending&&!ui.busy()&&now-lastTask>=std::chrono::seconds(2)) {refreshTasks(false);dirty=true;}
-        if(mapped&&now>=next){next=now+std::chrono::seconds(ui.samplingPaused?1:ui.sampleSeconds);if(!ui.samplingPaused){auto current=captureSample();rates=sampleRates(previous,current);if(rates)ui.history.push(*rates);else ui.history.push({});previous=std::move(current);health.memory=previous.system.memory;}
-            // Refresh time-sensitive controls and administrator status even on otherwise static pages.
-            const auto adminStatus=ui.job.adminStatus();if(pageOf(ui)==GuiPage::Overview||pageOf(ui)==GuiPage::Performance||ui.pending||ui.packagePreview||ui.trimPreview||ui.cleanPreview||ui.serviceListFresh||ui.offlineChecked||adminStatus!=ui.lastAdminStatus)dirty=true;ui.lastAdminStatus=adminStatus;}
+        // One bounded read-only worker. Never poll /proc or /sys on the GUI thread
+        // for periodic monitoring; discard observations from a previous page/epoch.
+        const auto visiblePage=pageOf(ui);
+        const int desiredMode=(!mapped||ui.samplingPaused||ui.settingsPage||ui.busy()||ui.pending||ui.palette.active()||ui.reviewVisible||ui.repairCatalog||ui.recoveryFormVisible||ui.technologyFormVisible)?0:
+            visiblePage==GuiPage::Overview?1:visiblePage==GuiPage::Performance?2:(ui.tasks&&!ui.taskFrozen)?3:0;
+        if(desiredMode!=monitorMode){monitorMode=desiredMode;resetMonitor();if(desiredMode==1||desiredMode==2){rates.reset();ui.deviceRows.clear();ui.transferHistory.clear();ui.history.push({});dirty=true;}}
+        if(monitorRead.valid()&&monitorRead.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try{auto result=monitorRead.get();if(result.epoch==monitorEpoch&&result.mode==monitorMode&&monitorMode){
+                if(result.sample){auto& current=*result.sample;if(previous){rates=sampleRates(*previous,current);if(rates)ui.history.push(*rates);else ui.history.push({});}previous=std::move(current);health.memory=previous->system.memory;dirty=true;}
+                if(result.devices){auto& sample=*result.devices;if(ui.deviceBaseline){auto measured=deviceRates(*ui.deviceBaseline,sample);ui.deviceRows=measured?std::move(*measured):std::vector<DeviceRate>{};
+                    ui.deviceRows.erase(std::remove_if(ui.deviceRows.begin(),ui.deviceRows.end(),[](const DeviceRate& r){return r.kind==DeviceKind::Disk&&(r.name.rfind("loop",0)==0||r.name.rfind("ram",0)==0);}),ui.deviceRows.end());
+                    std::sort(ui.deviceRows.begin(),ui.deviceRows.end(),[](const DeviceRate& a,const DeviceRate& b){if(a.kind!=b.kind)return a.kind<b.kind;return a.name<b.name;});}
+                    ui.transferHistory.sample(sample,ui.deviceRows);ui.deviceBaseline=std::move(sample);dirty=true;}
+                if(result.tasks&&result.started>=lastTask){applyTasks(std::move(*result.tasks),result.started,false);dirty=true;}
+            }}catch(...){resetMonitor();if(monitorMode==1||monitorMode==2){rates.reset();ui.deviceRows.clear();ui.transferHistory.clear();ui.history.push({});dirty=true;}next=now+std::chrono::seconds(5);}
+        }
+        if(monitorMode&&!monitorRead.valid()&&now>=next){
+            const int seconds=smoke?1:monitorMode==1?5:monitorMode==2?ui.sampleSeconds:5;
+            next=now+std::chrono::seconds(seconds);
+            const bool devices=monitorMode!=3&&deviceSampleDue(ui.deviceBaseline.has_value(),now,lastDeviceLaunch,seconds);
+            const auto epoch=monitorEpoch;const auto mode=monitorMode;
+            try{monitorRead=std::async(std::launch::async,[epoch,mode,devices]{MonitorRead result;result.mode=mode;result.epoch=epoch;result.started=Sample::Clock::now();if(mode==3)result.tasks=inspect(1024);else{result.sample=captureSample();if(devices)result.devices=captureDevices();}return result;});if(devices)lastDeviceLaunch=now;}catch(...){next=now+std::chrono::seconds(5);}
+        }
+        if(mapped&&now>=controlTick){controlTick=now+std::chrono::seconds(1);
+            // Keep security/authorization timers independent of monitoring pause.
+            const auto adminStatus=ui.job.adminStatus();if(ui.pending||ui.packagePreview||ui.trimPreview||ui.cleanPreview||ui.serviceListFresh||ui.offlineChecked||adminStatus!=ui.lastAdminStatus)dirty=true;ui.lastAdminStatus=adminStatus;}
         if(ui.performancePage){const auto last=detailCount(ui,rates,GuiLayout(width).content,height)-1;if(ui.page>last){ui.page=last;dirty=true;}}
         if(mapped&&dirty){if(!buffer||bufferWidth!=physicalW||bufferHeight!=physicalH){if(buffer){c.endFrame();XFreePixmap(d,buffer);}buffer=XCreatePixmap(d,w,physicalW,physicalH,DefaultDepth(d,s));bufferWidth=physicalW;bufferHeight=physicalH;}c.beginFrame(buffer,physicalW,physicalH,activeScale);
 #if defined(SYSPULSE_GUI_CAIRO)
         if(!c.context&&activeScale!=100){activeScale=wantedScale=100;width=physicalW;height=physicalH;c.beginFrame(buffer,physicalW,physicalH,100);}
 #endif
         render(c,width,height,rates,health,inventory,ui);c.flushFrame();XCopyArea(d,buffer,w,gc,0,0,physicalW,physicalH,0,0);XFlush(d);dirty=false;++draws;}
-        if(smoke&&draws>=2&&rates&&rates->cpu){
+        if(smoke&&draws>=2&&rates&&rates->cpu&&(!narrowRequested||(width==700&&height==620))){
             XSync(d,False);auto* image=XGetImage(d,w,GuiLayout(width).sidebar+10,2,1,1,AllPlanes,ZPixmap);const bool ok=image&&XGetPixel(image,0,0)==c.accent;if(image)XDestroyImage(image);if(!ok)return 3;
             if(!narrowRequested){narrowRequested=true;XResizeWindow(d,w,700,620);XFlush(d);}
             else if(width==700&&height==620){auto* cardPixel=XGetImage(d,w,GuiLayout(width).sidebar+35,248,1,1,AllPlanes,ZPixmap);const bool wrapped=cardPixel&&XGetPixel(cardPixel,0,0)==c.card;if(cardPixel)XDestroyImage(cardPixel);if(!wrapped)return 5;std::cout<<"X11 wide/narrow rendering and live sampling smoke passed\n";break;}
         }
         if(smoke&&now>=deadline)return 4;
-        pollfd fd{ConnectionNumber(d),POLLIN,0};const auto wait=std::chrono::duration_cast<std::chrono::milliseconds>(next-Sample::Clock::now()).count();poll(&fd,1,(smoke||ui.busy()||ui.updateChecking.valid())?100:mapped?static_cast<int>(std::clamp<long long>(wait,1,1000)):-1);
+        pollfd fd{ConnectionNumber(d),POLLIN,0};const auto wake=monitorMode?std::min(next,controlTick):controlTick;const auto wait=std::chrono::duration_cast<std::chrono::milliseconds>(wake-Sample::Clock::now()).count();poll(&fd,1,monitorRead.valid()?25:(smoke||ui.busy()||ui.updateChecking.valid())?100:mapped?static_cast<int>(std::clamp<long long>(wait,1,1000)):-1);
     }
     clipboard.cancel();
     c.endFrame();

@@ -147,6 +147,15 @@ bool nativePayloadMatches(const UpdateCheck& r,const Path& p){
     if(!r.authenticated||!r.newer||!r.bytes||r.bytes>64u*1024u*1024u||!hex64(r.digest))return false;
     auto data=read(p,r.bytes);return data&&data->size()==r.bytes&&sha(*data)==r.digest;
 }
+// Recheck the exact retained release evidence and both packages at the final mutation boundary.
+// Historical recovery callers supply the recorded acceptance time, never wall time for a new update.
+bool nativeRetainedUpdateMatches(const UpdateCheck& reviewed,const Path& key,const Path& inrelease,const Path& packages,const Path& previous,const Path& candidate,const std::string& installed,std::time_t at){
+    if(!reviewed.authenticated||!reviewed.newer||reviewed.token.empty())return false;
+    auto verified=verifyNativeSnapshot(key,inrelease,packages,installed,at);
+    if(!verified.authenticated||!verified.newer||verified.token!=reviewed.token||verified.releaseDigest!=reviewed.releaseDigest||verified.issued!=reviewed.issued||verified.version!=reviewed.version)return false;
+    auto prior=verified;prior.digest=verified.previousDigest;prior.bytes=verified.previousBytes;
+    return nativePayloadMatches(verified,candidate)&&nativePayloadMatches(prior,previous);
+}
 namespace {
 constexpr std::array<std::string_view,9> criticalFiles{{
     "usr/bin/syspulse-native-preview","usr/bin/syspulse-native-inspect","usr/bin/syspulse-native-sample",
@@ -161,11 +170,13 @@ constexpr std::array<std::string_view,7> ancillaryFiles{{
     "usr/share/doc/syspulse-native-preview/copyright",
     "usr/share/doc/syspulse-native-preview/gcc-runtime-copyright",
     "usr/share/icons/hicolor/scalable/apps/syspulse-native-preview.svg"}};
-std::set<Path> payloadPaths(){std::set<Path> files;for(auto name:criticalFiles)files.emplace(name);for(auto name:ancillaryFiles)files.emplace(name);return files;}
+constexpr std::array<std::string_view,2> setupFiles{{"usr/bin/syspulse-native-setup","usr/share/applications/syspulse-native-setup.desktop"}};
+bool hasSetup(const Path& root){struct stat st{};return lstat((root/setupFiles[0]).c_str(),&st)==0;}
+std::set<Path> payloadPaths(bool setup=false){std::set<Path> files;for(auto name:criticalFiles)files.emplace(name);for(auto name:ancillaryFiles)files.emplace(name);if(setup)for(auto name:setupFiles)files.emplace(name);return files;}
 // The current preview package has a fixed, reviewed footprint. No additional paths,
 // hardlinks, symlinks, special files or unsafe modes may enter an update transaction.
 bool fullLayout(const Path& root){
-    auto files=payloadPaths();std::set<Path> dirs;
+    auto files=payloadPaths(hasSetup(root));std::set<Path> dirs;
     for(const auto& f:files)for(auto d=f.parent_path();!d.empty();d=d.parent_path())dirs.insert(d);
     struct stat st{};if(lstat(root.c_str(),&st)||!S_ISDIR(st.st_mode)||st.st_uid!=geteuid()||(st.st_mode&0022))return false;
     std::error_code ec;for(std::filesystem::recursive_directory_iterator it(root,ec),end;!ec&&it!=end;it.increment(ec)){
@@ -187,7 +198,7 @@ struct UpdateLock {
     bool acquire(){
         struct stat st{};if(lstat("/run",&st)||!S_ISDIR(st.st_mode)||st.st_uid!=0||(st.st_mode&0022))return false;
         fd=open("/run/syspulse-native-update.lock",O_CREAT|O_RDWR|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0600);
-        return fd>=0&&!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_uid==0&&(st.st_mode&0777)==0600&&st.st_nlink==1&&!flock(fd,LOCK_EX|LOCK_NB);
+        return fd>=0&&!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_uid==0&&(st.st_mode&07777)==0600&&st.st_nlink==1&&!flock(fd,LOCK_EX|LOCK_NB);
     }
 };
 }
@@ -208,21 +219,22 @@ bool nativeCandidateLayout(const Path& root){
     }
     const auto key=read(root/criticalFiles.back(),65536);return key&&alphaKeyMatches(*key);
 }
-bool nativeFullPayloadMatches(const Path& installedRoot,const Path& expectedRoot){
+bool nativeFullPayloadMatches(const Path& installedRoot,const Path& expectedRoot,uid_t installedOwner){
     if(!fullLayout(expectedRoot))return false;
-    for(const auto& name:payloadPaths()){
+    for(const auto& name:payloadPaths(hasSetup(expectedRoot))){
         if(!plainPath(installedRoot,name.string()))return false;
         for(auto parent=(installedRoot/name).parent_path();;parent=parent.parent_path()){
-            struct stat dir{};if(lstat(parent.c_str(),&dir)||!S_ISDIR(dir.st_mode)||dir.st_uid!=geteuid()||(dir.st_mode&0022))return false;
+            struct stat dir{};if(lstat(parent.c_str(),&dir)||!S_ISDIR(dir.st_mode)||dir.st_uid!=installedOwner||(dir.st_mode&0022))return false;
             if(parent==installedRoot)break;
             if(parent.empty()||parent==parent.root_path())return false;
         }
-        struct stat a{},b{};if(lstat((installedRoot/name).c_str(),&a)||lstat((expectedRoot/name).c_str(),&b)||a.st_uid!=geteuid()||a.st_nlink!=1||(a.st_mode&07777)!=(b.st_mode&07777))return false;
+        struct stat a{},b{};if(lstat((installedRoot/name).c_str(),&a)||lstat((expectedRoot/name).c_str(),&b)||a.st_uid!=installedOwner||a.st_nlink!=1||(a.st_mode&07777)!=(b.st_mode&07777))return false;
         auto actual=read(installedRoot/name,64u*1024u*1024u),expected=read(expectedRoot/name,64u*1024u*1024u);
         if(!actual||!expected||*actual!=*expected)return false;
     }
     return true;
 }
+bool nativeFullPayloadMatches(const Path& installedRoot,const Path& expectedRoot){return nativeFullPayloadMatches(installedRoot,expectedRoot,geteuid());}
 bool nativePackageLockFree(const Path& file,uid_t owner){
     int fd=open(file.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     if(fd<0)return errno==ENOENT;
@@ -259,7 +271,7 @@ bool safeArchive(const Path& p){struct stat st{};return !lstat(p.c_str(),&st)&&S
 bool writePhase(const Path& archive,const UpdateJournal& j){return persistUpdateJournal(archive,0,j)&&persistUpdateJournal(journalHome,0,j);}
 bool packageMutation(const Path& file,bool rollback,int transactionLock){if(!packageManagerIdle()||!adminTrustedExecutable("/usr/bin/dpkg")||transactionLock<0)return false;auto name=file.string();auto child=fork();if(child<0)return false;if(child==0){if(fcntl(transactionLock,F_SETFD,0)<0)_exit(126);char path[]="PATH=/usr/bin:/usr/sbin:/bin:/sbin",lang[]="LC_ALL=C",home[]="HOME=/root";char* env[]={path,lang,home,nullptr};char executable[]="/usr/bin/dpkg",install[]="--install",allow[]="--force-downgrade",deny[]="--no-force-downgrade";char* args[]={executable,rollback?allow:deny,install,name.data(),nullptr};execve(executable,args,env);_exit(127);}int status{};pid_t waited;do{waited=waitpid(child,&status,0);}while(waited<0&&errno==EINTR);return waited==child&&WIFEXITED(status)&&WEXITSTATUS(status)==0;}
 ArchiveLayout controlLayout(){return {{"./",{true,0755,0}},{"./control",{false,0644,65536}},{"./md5sums",{false,0644,65536,false}}};}
-ArchiveLayout payloadArchiveLayout(){ArchiveLayout layout{{"./",{true,0755,0}}};for(const auto& f:payloadPaths()){const bool bin=f.parent_path()==Path("usr/bin");layout.emplace("./"+f.string(),ArchiveMember{false,bin?0755u:0644u,bin?8u*1024u*1024u:256u*1024u});for(auto d=f.parent_path();!d.empty();d=d.parent_path())layout.emplace("./"+d.string()+"/",ArchiveMember{true,0755,0});}return layout;}
+ArchiveLayout payloadArchiveLayout(){ArchiveLayout layout{{"./",{true,0755,0}}};for(const auto& f:payloadPaths(true)){const bool required=std::none_of(setupFiles.begin(),setupFiles.end(),[&](auto name){return f==Path(name);});const bool bin=f.parent_path()==Path("usr/bin");layout.emplace("./"+f.string(),ArchiveMember{false,bin?0755u:0644u,bin?8u*1024u*1024u:256u*1024u,required});for(auto d=f.parent_path();!d.empty();d=d.parent_path())layout.emplace("./"+d.string()+"/",ArchiveMember{true,0755,0});}return layout;}
 // The reviewed native package has a narrow control vocabulary. In particular,
 // Replaces/Breaks/Conflicts and Essential/Protected must never be admitted just
 // because the file list and version match. Future fields require explicit review.
@@ -302,8 +314,21 @@ int verifyNativePackageArtifact(const Path& deb,const std::string& expected,cons
     if(!preflightNativeTar(local,false,payloadArchiveLayout()))return refuse("Package payload archive format or member policy invalid.");
     std::error_code ec;const auto payload=w.path/"payload";
     if(!std::filesystem::create_directory(payload,ec)||run({"/usr/bin/dpkg-deb","-x",local.string(),payload.string()},w.path/"extract-log",30)!=0)return refuse("Package payload extraction failed.");
-    if(!nativeCandidateLayout(payload))return refuse("Extracted payload layout, permissions or pinned public key invalid.");
+    if(!nativeCandidateLayout(payload)||((*nativeVersion(expected))[3]>=163&&!hasSetup(payload)))return refuse("Extracted payload layout, required setup pair, permissions or pinned public key invalid.");
     std::cout<<"Offline package admission passed: "<<expected<<"\nSHA256: "<<expectedDigest<<"\nNo authenticity, installation or release authorization implied.\n";return 0;
+}
+
+int verifyInstalledRecoveryArtifact(const Path& deb,const std::string& expected,const std::string& expectedDigest){
+    if(!getuid()||getuid()!=geteuid()||getgid()!=getegid()||!nativeVersion(expected)||!hex64(expectedDigest))return 2;
+    auto refuse=[](const char* message){std::cerr<<message<<"\n";return 4;};
+    Work w;if(w.path.empty())return 3;
+    if(installedVersion(w.path)!=std::optional<std::string>(expected))return refuse("Installed native version differs from reviewed recovery package.");
+    auto bytes=read(deb,64u*1024u*1024u);const auto local=w.path/"recovery.deb";
+    if(!bytes||bytes->empty()||sha(*bytes)!=expectedDigest||!write(local,*bytes))return refuse("Recovery archive digest mismatch or unavailable.");
+    UpdateCheck reviewed;reviewed.authenticated=reviewed.newer=true;reviewed.digest=expectedDigest;reviewed.bytes=bytes->size();bytes.reset();
+    if(!nativePayloadMatches(reviewed,local)||!identityMatches(local,w.path,expected)||!safePackageControl(local,w.path/"control",w.path/"control-log")||!extractPackage(local,w.path/"payload",w.path/"extract-log"))return refuse("Recovery archive failed package admission.");
+    if(!nativeFullPayloadMatches("/",w.path/"payload",0)||installedVersion(w.path)!=std::optional<std::string>(expected))return refuse("Recovery archive does not match complete root-owned installed payload.");
+    std::cout<<"Exact installed recovery payload verified: "<<expected<<"\nSHA256: "<<expectedDigest<<"\nRead-only check; supplied digest is not signature or restore authorization.\n";return 0;
 }
 
 int verifyLegacyBootstrap(const Path& snapshot,const Path& deb,const std::string& expected,const std::string& expectedDigest){
@@ -383,7 +408,7 @@ int installNativeUpdate(std::string_view token){
     if(installedVersion(w.path)!=old||!installedFilesMatch(priorRoot))return refuse("Installed baseline changed after recovery preparation. Review again.");
     SystemSnapshotGuard snapshot;if(!snapshot.create("native-update"))return refuse("Mandatory system restore point unavailable; no update installed.");
     std::cout<<snapshot.receipt<<"\n"<<std::flush;
-    if(installedVersion(w.path)!=old||!installedFilesMatch(priorRoot)||!nativePayloadMatches(r,deb))return refuse("Installed state changed after backup.");
+    if(installedVersion(w.path)!=old||!installedFilesMatch(priorRoot)||!nativeRetainedUpdateMatches(fresh,keyPath,Path(recoveryDir)/"InRelease",Path(recoveryDir)/"Packages",retained,Path(recoveryDir)/"candidate.deb",*old,std::time(nullptr)))return refuse("Installed state, retained archives or signed metadata changed or expired after backup. No update attempted.");
     journal.archive=Path(recoveryDir).filename().string();
     if(!packageHealthy(w.path)||!snapshot.beginMutation()||!writePhase(recoveryDir,journal))return refuse("Cannot persist pre-mutation transaction journal. No update attempted.");
     if(!packageMutation(Path(recoveryDir)/"candidate.deb",false,lock.fd)||installedVersion(w.path)!=std::optional<std::string>(r.version)||!packageHealthy(w.path)||!installedFilesMatch(candidateRoot)){
@@ -421,7 +446,7 @@ int recoverNativeUpdate(std::string_view token){
     auto plan=read(w.path/"recovery-plan",65536);if(!plan||!nativeUpdatePlanMatches(*plan,j.previous,true,j.candidate)||!packageHealthy(w.path)||installedVersion(w.path)!=std::optional<std::string>(j.candidate)||!installedFilesMatch(newRoot))return refuse("Recovery would change other packages or state changed.");
     SystemSnapshotGuard snapshot;if(!snapshot.create("native-rollback"))return refuse("Mandatory system restore point unavailable; no rollback attempted.");
     std::cout<<snapshot.receipt<<"\n"<<std::flush;
-    if(!packageHealthy(w.path)||installedVersion(w.path)!=std::optional<std::string>(j.candidate)||!installedFilesMatch(newRoot))return refuse("Installed state changed after backup.");
+    if(!packageHealthy(w.path)||installedVersion(w.path)!=std::optional<std::string>(j.candidate)||!installedFilesMatch(newRoot)||!nativeRetainedUpdateMatches(r,keyPath,archive/"InRelease",archive/"Packages",previous,candidate,j.previous,j.accepted))return refuse("Installed state or retained recovery evidence changed after backup.");
     j.phase="recovering";if(!snapshot.beginMutation()||!writePhase(archive,j))return refuse("Cannot persist recovery intent.");
     if(!packageMutation(previous,true,lock.fd)||installedVersion(w.path)!=std::optional<std::string>(j.previous)||!packageHealthy(w.path)||!installedFilesMatch(oldRoot)){std::cerr<<"Recovery uncertain. No automatic retry.\n";return 5;}
     j.phase="recovered";if(!writePhase(archive,j))return 5;

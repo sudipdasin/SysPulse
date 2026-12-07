@@ -10,6 +10,12 @@
 #include <set>
 #include <iosfwd>
 namespace syspulse::native {
+// Bounded desktop evidence; property values and raw logs are not emitted.
+struct XfcePropertyEvidence {unsigned paths{},panelPluginLists{};bool complete{},panelRoot{};};
+XfcePropertyEvidence xfcePropertyEvidence(std::string_view);
+struct XfceSessionSignals {unsigned lines{},componentWarnings{};bool partial{};};
+XfceSessionSignals xfceSessionSignals(std::string_view);
+std::optional<bool> xfceBusReply(std::string_view);
 struct InputSignals { unsigned debounce{}, reconnect{}, driver{}, dropped{}, lifecycle{}, themeErrors{}; };
 InputSignals inputLogSignals(std::string_view);
 struct InputJournalEvidence {InputSignals signals;unsigned valid{},malformed{},duplicates{};bool partial{};};
@@ -86,7 +92,7 @@ struct PointerTrial {
     void press(std::uint32_t);void release(std::uint32_t);void motion(bool);
     std::string report()const;
 };
-std::string intelligentDiagnosis(bool pointerOnly=false);
+std::string intelligentDiagnosis(bool pointerOnly=false,bool receiptBounded=false);
 const char* diagnosticResearchUrl() noexcept;
 // Fixed public tracker queries, no local data or credentials. Consent required by caller.
 std::string publicIssueResearch();
@@ -100,7 +106,15 @@ std::optional<std::string> communityAnswerExcerpt(unsigned expected,std::string_
 std::string boundedAdvisoryEvidence(std::string_view report,std::string_view sources);
 std::optional<std::string> hostedAdvisoryRequest(std::string_view report,std::string_view publicSources);
 std::optional<std::string> hostedAdvisoryResponse(std::string_view json);
+std::string publicSystemResearch();
 std::string assistedDiagnosis(std::string_view reviewedReport);
+// Native expert summaries never count as independent online AI votes.
+using LocalPriorityReviewer=std::function<std::optional<std::string>(std::string_view)>;
+std::optional<std::vector<unsigned>> admitLocalPriorityOrder(std::string_view report,std::string_view reply);
+std::string localExpertReport(std::string_view report,const LocalPriorityReviewer& reviewer={});
+std::string localHybridSummary(std::string_view report,bool allowLocalModel=true);
+std::string offlineHybridDiagnosis(std::string_view report);
+
 std::optional<std::string> anonymousModel(std::string_view json);
 std::optional<std::string> anonymousRequest(unsigned tier,std::string_view model,std::string_view report,std::string_view sources);
 std::optional<std::set<unsigned>> anonymousVotes(std::string_view json);
@@ -113,10 +127,22 @@ struct AdvisoryCheck { unsigned id{},support{}; bool localPriority{}; };
 struct AdvisoryPlan { std::vector<AdvisoryCheck> checks; unsigned accepted{}; };
 AdvisoryPlan buildAdvisoryPlan(std::string_view report,const AnonymousPanel& votes);
 std::optional<std::string> synthesisRequest(std::string_view report,const AnonymousPanel& votes);
+bool validSynthesisReply(std::string_view envelope,std::string_view response);
 bool validSynthesisEnvelope(std::string_view json);
 std::optional<AdvisoryPlan> admitSynthesis(std::string_view report,const AnonymousPanel& votes,std::string_view response);
 using SynthesisService=std::function<std::optional<std::string>(std::string_view)>;
 struct AdvisoryResolution { AdvisoryPlan plan; bool synthesisAccepted{}; };
+// Internal typed, bounded adapters. Online consent is an explicit input, never
+// inferred from provider availability. The local report always remains primary.
+struct AdvisoryPipelineServices {
+    std::function<std::string()> research;
+    std::function<std::optional<std::set<unsigned>>(unsigned)> provider;
+    SynthesisService synthesis;
+    std::function<std::string()> followup;
+    std::array<bool,AnonymousTierCount> enabled{};
+};
+std::string runAdvisoryPipeline(std::string_view local,bool online,const AdvisoryPipelineServices&);
+
 AdvisoryResolution resolveAdvisoryPlan(std::string_view report,const AnonymousPanel& votes,const SynthesisService& service);
 std::string advisoryFollowupReport(std::string_view before,std::string_view fresh,const AdvisoryPlan& plan);
 std::string anonymousConsensus(std::string_view report,const AnonymousPanel& votes);

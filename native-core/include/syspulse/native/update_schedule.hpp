@@ -19,4 +19,6 @@ private:
 // Private, fixed-name ordinary-account preference; invalid input fails closed.
 bool automaticUpdateEnabled();
 bool setAutomaticUpdateEnabled(bool enabled);
+bool automaticPublicResearchEnabled();
+bool setAutomaticPublicResearchEnabled(bool enabled);
 }

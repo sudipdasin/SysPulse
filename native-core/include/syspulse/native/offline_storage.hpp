@@ -12,5 +12,6 @@ bool offlinePath(const std::string& path);
 bool offlineObject(const std::string& path);
 std::optional<std::vector<OfflineDevice>> offlineDevices(const std::string& json);
 std::optional<std::string> offlineObjectInfo(const std::string& info,const OfflineDevice& selected);
+std::optional<std::string> offlineStructuredObject(const std::string& json,const OfflineDevice& selected);
 int offlineReply(const std::string& output);
 }
