@@ -72,6 +72,18 @@ const QVector<Action>& actions() {
         {"network-manager-state", "Network", "NetworkManager state", "Read NetworkManager connection and radio state.", {"nmcli", "general", "status"}, false, false, false},
         {"system-timer-files", "Schedules", "System timer unit inventory", "Inspect installed system timer unit files without enabling them.", {"systemctl", "list-unit-files", "--type=timer", "--no-pager"}, false, false, false},
         {"user-timer-files", "Schedules", "User timer unit inventory", "Inspect installed user timer unit files without enabling them.", {"systemctl", "--user", "list-unit-files", "--type=timer", "--no-pager"}, false, false, false},
+        {"bluetooth-rfkill", "Bluetooth", "Bluetooth radio block state", "Inspect only Bluetooth RF-kill entries. A hard block requires the physical switch; Wi-Fi and other radios are not changed.", {"rfkill", "--output", "ID,TYPE,SOFT,HARD", "list", "bluetooth"}, false, false, false},
+        {"bluetooth-service", "Bluetooth", "Bluetooth service state", "Read the system Bluetooth service state without changing it.", {"systemctl", "show", "--property=ActiveState", "--value", "bluetooth.service"}, false, false, false},
+        {"bluetooth-version", "Bluetooth", "BlueZ version", "Read the installed BlueZ client version; version alone does not prove a regression.", {"bluetoothctl", "--version"}, false, false, false},
+        {"bluetooth-adapters", "Bluetooth", "Bluetooth adapters", "List available Bluetooth controllers.", {"bluetoothctl", "list"}, false, false, false},
+        {"bluetooth-adapter", "Bluetooth", "Default Bluetooth adapter details", "Inspect the selected controller, including power and discoverability state.", {"bluetoothctl", "show"}, false, false, false},
+        {"bluetooth-devices", "Bluetooth", "Paired Bluetooth devices", "List paired devices only. Device addresses stay local; no device is automatically trusted or connected.", {"bluetoothctl", "devices", "Paired"}, false, false, false},
+        {"bluetooth-trusted-devices", "Bluetooth", "Trusted Bluetooth devices", "List devices already marked trusted. This is read-only; SysPulse does not change trust state.", {"bluetoothctl", "devices", "Trusted"}, false, false, false},
+        {"bluetooth-connected-devices", "Bluetooth", "Connected Bluetooth devices", "List devices currently connected to BlueZ. This is read-only; no connection is initiated.", {"bluetoothctl", "devices", "Connected"}, false, false, false},
+        {"bluetooth-journal", "Bluetooth", "Bluetooth service warnings", "Read recent Bluetooth service warnings from this boot. Journal permissions may limit access; output can include device addresses.", {"journalctl", "-u", "bluetooth.service", "-b", "-p", "warning", "-n", "80", "--no-pager"}, false, false, false},
+        {"bluetooth-autoenable", "Bluetooth", "BlueZ AutoEnable policy", "Inspect the explicit [Policy] AutoEnable setting. If unset, BlueZ's documented default is true; this check never edits the configuration.", {"awk", "BEGIN { section=\"\" } /^[[:space:]]*\\[[^]]+\\][[:space:]]*$/ { section=$0; gsub(/^[[:space:]]*\\[|\\][[:space:]]*$/, \"\", section); next } section==\"Policy\" && /^[[:space:]]*AutoEnable[[:space:]]*=/ { print; found=1 } END { if (!found) print \"AutoEnable not explicitly set in [Policy] (BlueZ default: true)\" }", "/etc/bluetooth/main.conf"}, false, false, false},
+        {"bluetooth-unblock", "Bluetooth", "Unblock Bluetooth soft block", "Clear only the Bluetooth software block after administrator review. A hard block remains and requires the hardware switch.", {"rfkill", "unblock", "bluetooth"}, true, true, false},
+        {"bluetooth-power-on", "Bluetooth", "Power on Bluetooth adapter", "Request that BlueZ power on the default controller. This is a reviewed change; verify afterward with Bluetooth adapter details.", {"bluetoothctl", "power", "on"}, true, false, false},
     };
     return catalog;
 }
@@ -82,7 +94,7 @@ const Action& action(const QString& id) {
 QString unavailable(const Action& tool) {
     if (tool.x11 && qEnvironmentVariable("XDG_SESSION_TYPE")=="wayland")
         return "Requires X11; XWayland cannot control native Wayland devices.";
-    const bool fixedPath=tool.admin||tool.changes||tool.id=="available-updates"||tool.id=="lutris";
+    const bool fixedPath=tool.admin||tool.changes||tool.group=="Bluetooth"||tool.id=="available-updates"||tool.id=="lutris";
     if(!tool.admin&&!tool.changes&&fixedPath&&trustedSystemExecutable(tool.command.first()).isEmpty()&&!QStandardPaths::findExecutable(tool.command.first()).isEmpty())
         return "Untrusted executable: "+tool.command.first()+"; use a verified distribution installation.";
     if ((fixedPath?trustedSystemExecutable(tool.command.first()):QStandardPaths::findExecutable(tool.command.first())).isEmpty())
@@ -116,7 +128,7 @@ Result execute(const QString& id, bool confirmed, int timeoutMs, Output output, 
     if (!problem.isEmpty()) throw std::runtime_error(problem.toStdString());
     if(tool.admin){if(auto session=admin::execute(id)){if(output)output(session->output);return *session;}}
     auto command=tool.command;
-    if (tool.admin||tool.changes||tool.id=="available-updates"||tool.id=="lutris") {
+    if (tool.admin||tool.changes||tool.group=="Bluetooth"||tool.id=="available-updates"||tool.id=="lutris") {
         const auto executable=trustedSystemExecutable(command.first());
         if(executable.isEmpty())throw std::runtime_error("A trusted system executable is no longer available.");
         command[0]=executable;

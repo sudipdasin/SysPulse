@@ -60,3 +60,16 @@ Optional in-memory authorization for seven fixed built-in administrator catalog 
 
 ### Unified session checkpoint
 Integrated the three remaining privileged internal routes (signed updater, protected-volume scan and system service management) through a typed protocol; actual release acceptance remains pending.
+
+
+### Intake-002 — Bluetooth diagnosis and controlled recovery (2026-12-09)
+
+The owner-supplied `bt-fix.sh` was inspected as untrusted input and was not executed or copied into the repository. SP-013 adds a native Qt Network → Bluetooth workspace using the existing fixed-command catalog, argument-array runner, review dialogs, and administrator-session broker.
+
+Accepted capabilities: Bluetooth-only rfkill state (including soft/hard distinction), BlueZ version, controller inventory and power state, paired/trusted/connected device inventories, Bluetooth service state, bounded current-boot Bluetooth warnings, and read-only inspection of the BlueZ `[Policy]` AutoEnable value. Reviewed recovery actions are limited to clearing the Bluetooth software block and requesting power-on of the default controller. The existing Services manager remains the single route for a deliberate `bluetooth.service` restart; the existing Blueman launcher remains the route for per-device pairing, trust and connection.
+
+Rejected from the source script: trusting every known device, installing a persistent root `NoInputNoOutput` agent, creating a boot-time Bluetooth restart unit, editing `main.conf` without a scoped backup/undo, and treating BlueZ 5.83–5.86 as a universal A2DP/HSP regression. The upstream `main.conf` documents AutoEnable as true by default. Kernel rfkill documentation distinguishes software and hard blocks; a hard block cannot be cleared by `rfkill unblock`. BlueZ issue reports concern specific hardware, profiles and desktop combinations and are advisory evidence only.
+
+Sources: [BlueZ bluetoothctl reference](https://github.com/bluez/bluez/blob/master/doc/bluetoothctl.rst), [BlueZ main.conf](https://github.com/bluez/bluez/blob/master/src/main.conf), [Linux rfkill documentation](https://wireless.docs.kernel.org/en/latest/en/users/documentation/rfkill.html), [BlueZ issue #1570](https://github.com/bluez/bluez/issues/1570), [#1743](https://github.com/bluez/bluez/issues/1743), [#1992](https://github.com/bluez/bluez/issues/1992), [#2280](https://github.com/bluez/bluez/issues/2280).
+
+Validation boundary: focused native catalogue, administrator allowlist and GUI tab regression tests have been added. This connector-only environment has no complete local checkout or Qt build toolchain, so the native build, CTest run, live BlueZ checks and physical Linux Mint XFCE acceptance remain pending. No integration or release merge is claimed.

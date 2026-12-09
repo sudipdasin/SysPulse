@@ -42,8 +42,8 @@ int main(int argc,char** argv) {
         return tux::runCommand({self,"--child",mode},ms,std::move(cb));
     };
     try {
-        require(tux::actions().size()==61,"fixed catalogue; schedule profiles use a separate typed operation");
-        const QStringList added={"cpu-topology","kernel-version","uptime-summary","systemd-state","boot-history","discard-support","disk-transport","package-holds","package-origins","native-architecture","pci-inventory","usb-inventory","display-modes","compositor-state","graphics-renderer","link-counters","socket-summary","network-manager-state","system-timer-files","user-timer-files"};
+        require(tux::actions().size()==73,"fixed catalogue includes Bluetooth diagnosis and recovery; schedule profiles use a separate typed operation");
+        const QStringList added={"cpu-topology","kernel-version","uptime-summary","systemd-state","boot-history","discard-support","disk-transport","package-holds","package-origins","native-architecture","pci-inventory","usb-inventory","display-modes","compositor-state","graphics-renderer","link-counters","socket-summary","network-manager-state","system-timer-files","user-timer-files","bluetooth-rfkill","bluetooth-service","bluetooth-version","bluetooth-adapters","bluetooth-adapter","bluetooth-devices","bluetooth-trusted-devices","bluetooth-connected-devices","bluetooth-journal","bluetooth-autoenable"};
         for(const auto& id:added) {
             const auto& a=tux::action(id);
             require(!a.changes&&!a.admin,"new diagnostic is unprivileged and read only");
@@ -77,6 +77,15 @@ int main(int argc,char** argv) {
         require(tux::action("apt-refresh").command==QStringList{"apt-get","update"}&&tux::action("apt-refresh").admin&&tux::action("apt-refresh").changes,"fixed package-list refresh");
         require(tux::action("apt-autoclean").command==QStringList{"apt-get","autoclean"}&&tux::action("apt-autoclean").admin&&tux::action("apt-autoclean").changes,"fixed obsolete archive cleanup");
         require(tux::action("journal-cap").command==QStringList{"journalctl","--vacuum-size=100M"}&&tux::action("journal-cap").admin&&tux::action("journal-cap").changes,"fixed archived journal size policy");
+        require(tux::action("bluetooth-rfkill").command==QStringList{"rfkill","--output","ID,TYPE,SOFT,HARD","list","bluetooth"},"Bluetooth RF-kill query is scoped to Bluetooth");
+        require(tux::action("bluetooth-service").command==QStringList{"systemctl","show","--property=ActiveState","--value","bluetooth.service"},"Bluetooth service query is read-only");
+        require(tux::action("bluetooth-version").command==QStringList{"bluetoothctl","--version"},"BlueZ version uses the installed client");
+        require(tux::action("bluetooth-adapters").command==QStringList{"bluetoothctl","list"}&&tux::action("bluetooth-adapter").command==QStringList{"bluetoothctl","show"},"Bluetooth controller inventory and status use fixed BlueZ commands");
+        require(tux::action("bluetooth-devices").command==QStringList{"bluetoothctl","devices","Paired"}&&tux::action("bluetooth-trusted-devices").command==QStringList{"bluetoothctl","devices","Trusted"}&&tux::action("bluetooth-connected-devices").command==QStringList{"bluetoothctl","devices","Connected"},"Bluetooth inventory separately lists paired, trusted and connected devices");
+        require(tux::action("bluetooth-journal").command==QStringList{"journalctl","-u","bluetooth.service","-b","-p","warning","-n","80","--no-pager"},"Bluetooth journal query is bounded to this boot");
+        require(tux::action("bluetooth-autoenable").command.first()=="awk"&&tux::action("bluetooth-autoenable").command.last()=="/etc/bluetooth/main.conf"&&tux::action("bluetooth-autoenable").command.join(" ").contains("AutoEnable"),"BlueZ policy check is fixed, read-only and scoped to main.conf");
+        require(tux::action("bluetooth-unblock").admin&&tux::action("bluetooth-unblock").changes&&tux::action("bluetooth-unblock").command==QStringList{"rfkill","unblock","bluetooth"},"Bluetooth soft unblock requires administrator review and is radio-scoped");
+        require(tux::action("bluetooth-power-on").changes&&!tux::action("bluetooth-power-on").admin&&tux::action("bluetooth-power-on").command==QStringList{"bluetoothctl","power","on"},"Bluetooth adapter power-on is a reviewed user-session action");
         QSet<QString> ids;
         for (const auto& a:tux::actions()) {
             ids.insert(a.id);

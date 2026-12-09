@@ -73,6 +73,16 @@
       "name": "Scheduled maintenance",
       "intake": "specification_only",
       "integration": "pending"
+    },
+    {
+      "id": "SP-013",
+      "name": "Bluetooth diagnosis and controlled recovery",
+      "intake": "reviewed_user_reference",
+      "integration": "native_qt_catalog_and_network_workspace",
+      "source_batch": "intake-002"
     }
+  ],
+  "additional_batches": [
+    "intake-002"
   ]
 }

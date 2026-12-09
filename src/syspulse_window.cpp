@@ -675,6 +675,13 @@ struct Window::Impl {
         row->addWidget(button("Refresh interfaces",refresh,w));layout->addLayout(row);layout->addWidget(text("Addresses are hidden by default. Nothing is uploaded.","muted"));layout->addWidget(table,1);layout->addWidget(reviewedSettingPanel(true));
         QObject::connect(reveal,&QCheckBox::toggled,w,[refresh]{refresh();});refresh();tabs->addTab(connections,"Connections");
         auto* diagnostics=toolbox({"Network"});toolboxes.insert("network",diagnostics);tabs->addTab(diagnostics,"Diagnostics");
+        auto* bluetoothWorkspace=new QWidget;bluetoothWorkspace->setObjectName("bluetoothWorkspace");
+        auto* bluetoothLayout=new QVBoxLayout(bluetoothWorkspace);
+        bluetoothLayout->addWidget(text("Start with the read-only checks. SysPulse can clear only a Bluetooth software block or request adapter power-on after review. A hardware block needs its physical switch. BlueZ AutoEnable defaults to true unless overridden. Use the existing Blueman manager under Network tools for individual pairing, trust and connection. Restarting bluetooth.service interrupts active Bluetooth links; use the existing Services manager only when needed. SysPulse never bulk-trusts devices, installs a persistent root agent or restarts Bluetooth at boot. Journal output may contain device addresses; review it before exporting.","muted"));
+        auto* bluetoothTools=toolbox({"Bluetooth"});bluetoothTools->setObjectName("bluetoothToolbox");toolboxes.insert("bluetooth",bluetoothTools);
+        bluetoothLayout->addWidget(bluetoothTools,1);
+        bluetoothLayout->addWidget(button("Open Bluetooth service management…",[this]{navigate("management");management->showServices();},w));
+        tabs->addTab(bluetoothWorkspace,"Bluetooth");
         auto* throughput=new QWidget;auto* tl=new QVBoxLayout(throughput);tl->addWidget(text("Receive/transmit histories and interface selectors are available in Performance.","muted"));tl->addWidget(button("Open network throughput",[this]{navigate("performance");performance->detailTabs()->setCurrentIndex(4);},w,true));tl->addStretch();tabs->addTab(throughput,"Throughput");
         tabs->addTab(installedTools("Network configuration tools may interrupt connectivity. Review changes in their native windows.",{{"Network connections","nm-connection-editor"},{"Firewall","gufw"},{"Bluetooth","blueman-manager"}}),"Network tools");
         return workspace("Network","Inspect connection state, run reviewed diagnostics, and follow resource history.",tabs);

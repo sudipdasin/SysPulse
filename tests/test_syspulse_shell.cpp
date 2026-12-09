@@ -138,6 +138,11 @@ int main(int argc,char** argv) {
             require(window.navigate(id),"navigation target available");events(25);
             require(window.currentPageId()==id,"navigation updates actual workspace");
         }
+        auto* networkTabs=window.findChild<QTabWidget*>("networkWorkspaceTabs");
+        bool hasBluetoothTab=false;
+        if(networkTabs)for(int i=0;i<networkTabs->count();++i)if(networkTabs->tabText(i)=="Bluetooth")hasBluetoothTab=true;
+        require(networkTabs&&networkTabs->count()==5&&hasBluetoothTab,"network workspace exposes one dedicated Bluetooth tab");
+        require(networkTabs->findChild<QWidget*>("bluetoothWorkspace")&&networkTabs->findChild<QWidget*>("bluetoothToolbox"),"Bluetooth tab owns its native diagnostics workspace");
         require(!window.navigate("missing")&&window.currentPageId()=="settings","invalid navigation preserves current context");
         require(idleTimers()==0,"returning to an idle non-monitoring workspace leaves no recurring shell polling timer");
         require(reportTable->rowCount()==0,"page inspection never records fictitious changes");
